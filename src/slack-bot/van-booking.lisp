@@ -130,7 +130,16 @@ spreadsheet on this code's behalf.")
   block-start-row
   dep-col
   ret-col
-  sheet-name)
+  sheet-name
+  ;; Where PARSE-SCHEDULE found the passengers of each column, in rows
+  ;; counted from the block's header row: the row of each of DEP-PASSENGERS
+  ;; and RET-PASSENGERS (a cleared cell leaves a gap, so they need not follow
+  ;; one another), and the blank rows of the column's passenger rows, where
+  ;; more can be written (WRITE-PASSENGERS).
+  dep-passenger-rows
+  ret-passenger-rows
+  dep-open-rows
+  ret-open-rows)
 
 (defun vehicle-cols (vehicle)
   "Return (dep-col ret-col) for VEHICLE keyword."
@@ -200,13 +209,40 @@ Personal trip departing at \"Saturday\"."
              (or (not (non-blank-p c)) (header-cell-p c))))
          (nthcdr 2 row)))
 
+(defun block-header-row-p (row)
+  "True when ROW is the header row a block starts on: \"Chevy\" in column C."
+  (string-equal (row-cell row 2) "Chevy"))
+
+(defun note-cell-p (cell)
+  "True when CELL, written among a block's passengers, is a note rather than
+somebody's initials: it holds a word of four letters or more, as
+\"unavailable\" does, written under a blank cell of an LGH column in the
+\"Nov 30-Dec 6\" tab.  Initials are two or three letters wherever the bot takes them
+(`/subscribe`, KNOWN-INITIALS), so no subscriber is lost to this; \"C&S\" and
+\"?\", which the sheet writes in passengers' places, are not notes."
+  (cl-ppcre:scan "[A-Za-z]{4,}" cell))
+
 (defun collect-passengers (rows start-offset col max-rows)
-  "Collect non-blank passenger initials from column COL starting at START-OFFSET in ROWS.
-   Stops at empty cells, block headers, or after MAX-ROWS."
-  (loop for i from start-offset below (min (+ start-offset max-rows) (length rows))
-        for cell = (row-cell (nth i rows) col)
-        until (or (not (non-blank-p cell)) (header-cell-p cell))
-        collect cell))
+  "The passengers written in column COL of ROWS from row START-OFFSET on,
+with, as second and third values, the rows of ROWS they are on and the blank
+rows among the rows scanned, where more can be written.  A blank cell is
+passed over: taking someone off a trip by clearing their cell leaves a gap,
+and stopping there lost everyone below it, who then had no reminder.  A note
+(NOTE-CELL-P) is passed over too, and is no room for anyone.  The scan ends
+at a block label in COL (HEADER-CELL-P: the next block's labels, or the
+weekday reminder the sheet keeps under the passengers), at the next block's
+header row, or after MAX-ROWS rows, which keeps it out of whatever is written
+under the last block of a tab."
+  (loop for row in (nthcdr start-offset rows)
+        for i from start-offset below (+ start-offset max-rows)
+        for cell = (row-cell row col)
+        until (or (block-header-row-p row) (header-cell-p cell))
+        when (not (non-blank-p cell))
+          collect i into open
+        when (and (non-blank-p cell) (not (note-cell-p cell)))
+          collect cell into passengers
+          and collect i into indexes
+        finally (return (values passengers indexes open))))
 
 (defun filter-new-passengers (passengers existing)
   "Return elements of PASSENGERS not already in EXISTING (string-equal comparison)."
@@ -229,8 +265,7 @@ Personal trip departing at \"Saturday\"."
         (current-day nil))
     (loop for row in rows
           for i from 0
-          when (and (>= (length row) 3)
-                    (string-equal (row-cell row 2) "Chevy"))
+          when (block-header-row-p row)
             do (setf current-day (or (extract-day-from-header row) current-day))
                ;; The row after the header is the destination row, unless
                ;; that row is missing and "Dep./Ret." follows directly.
@@ -249,21 +284,35 @@ Personal trip departing at \"Saturday\"."
                           ;; covers all four.
                           (time-row-empty (label-row-p time-row)))
                      (flet ((cell (row col)
-                              (if row (row-cell row col) "")))
+                              (if row (row-cell row col) ""))
+                            (passengers (col)
+                              ;; COLLECT-PASSENGERS's values for COL, with
+                              ;; rows counted from this header row.
+                              (multiple-value-bind (initials indexes open)
+                                  (collect-passengers rows (+ i pass-offset) col 10)
+                                (flet ((offsets (indexes)
+                                         (mapcar (lambda (index) (- index i)) indexes)))
+                                  (values initials (offsets indexes) (offsets open))))))
                        (loop for (vehicle dep-col ret-col) in *vehicles*
-                             do (push (make-trip
-                                       :day current-day
-                                       :vehicle vehicle
-                                       :destination (cell dest-row dep-col)
-                                       :departure (cell (unless time-row-empty time-row) dep-col)
-                                       :return-time (cell (unless time-row-empty time-row) ret-col)
-                                       :dep-passengers (collect-passengers rows (+ i pass-offset) dep-col 10)
-                                       :ret-passengers (collect-passengers rows (+ i pass-offset) ret-col 10)
-                                       :block-start-row (1+ i)
-                                       :dep-col dep-col
-                                       :ret-col ret-col
-                                       :sheet-name sheet-name)
-                                      trips)))))))
+                             do (multiple-value-bind (dep dep-rows dep-open) (passengers dep-col)
+                                  (multiple-value-bind (ret ret-rows ret-open) (passengers ret-col)
+                                    (push (make-trip
+                                           :day current-day
+                                           :vehicle vehicle
+                                           :destination (cell dest-row dep-col)
+                                           :departure (cell (unless time-row-empty time-row) dep-col)
+                                           :return-time (cell (unless time-row-empty time-row) ret-col)
+                                           :dep-passengers dep
+                                           :ret-passengers ret
+                                           :dep-passenger-rows dep-rows
+                                           :ret-passenger-rows ret-rows
+                                           :dep-open-rows dep-open
+                                           :ret-open-rows ret-open
+                                           :block-start-row (1+ i)
+                                           :dep-col dep-col
+                                           :ret-col ret-col
+                                           :sheet-name sheet-name)
+                                          trips)))))))))
     (nreverse trips)))
 
 (defun find-trips (trips &key day destination)
@@ -438,9 +487,6 @@ through here first, so the second request sees what the first one booked."
 (defparameter *time-row-offset* 3
   "How many rows below its header row a block's times are written.")
 
-(defparameter *passenger-row-offset* 4
-  "How many rows below its header row a block's first passengers are written.")
-
 (defun write-cell (trip col row-offset value)
   "Write VALUE to the cell of TRIP's sheet in column COL (0-indexed),
 ROW-OFFSET rows below TRIP's block header."
@@ -460,29 +506,87 @@ VALUES is empty."
                    (mapcar #'list values)
                    :sheet-name (trip-sheet-name trip)))))
 
+(defun rows-for-newcomers (passenger-rows open-rows count)
+  "The rows COUNT more passengers are written to in a column whose passengers
+are on PASSENGER-ROWS and whose blank rows are OPEN-ROWS (a TRIP's, counted
+from its block's header row): the first COUNT of the blank rows below its
+first passenger, or of all of them when it has nobody.  So a gap left by
+someone taken off is filled before the rows under the last passenger, and
+nobody written below the gap is written over; a blank row above the first
+passenger stays blank, as the first drives.  NIL when fewer than COUNT are
+left."
+  (let ((rows (if passenger-rows
+                  (remove-if (lambda (row) (< row (first passenger-rows))) open-rows)
+                  open-rows)))
+    (when (<= count (length rows))
+      (subseq rows 0 count))))
+
+(defun write-column-rows (trip col rows values)
+  "Write VALUES down column COL of TRIP's sheet, each to the row in the same
+place in ROWS (ascending, counted from TRIP's block header): one write for
+each run of consecutive rows."
+  (loop while rows
+        do (let ((run (loop for (row next) on rows
+                            count t
+                            while (eql next (1+ row)))))
+             (write-column trip col (first rows) (subseq values 0 run))
+             (setf rows (nthcdr run rows)
+                   values (nthcdr run values)))))
+
+(defun passenger-writes (trip passengers)
+  "Where PASSENGERS go in TRIP's columns: (COL NEWCOMERS ROWS) for its dep
+column and its ret column, NEWCOMERS being those of PASSENGERS not on that
+leg already, and ROWS the rows ROWS-FOR-NEWCOMERS gives them, NIL when the
+column has no room for them.  A column's newcomers so go to the blank rows
+PARSE-SCHEDULE found in it, gaps first, and never over a passenger or a
+note, nor past its passenger rows, where the weekday label or the next
+block is.  The second value is true when every column has room for its
+newcomers."
+  (let ((writes (loop for (col existing passenger-rows open-rows)
+                        in (list (list (trip-dep-col trip) (trip-dep-passengers trip)
+                                       (trip-dep-passenger-rows trip) (trip-dep-open-rows trip))
+                                 (list (trip-ret-col trip) (trip-ret-passengers trip)
+                                       (trip-ret-passenger-rows trip) (trip-ret-open-rows trip)))
+                      for newcomers = (filter-new-passengers passengers existing)
+                      collect (list col newcomers
+                                    (rows-for-newcomers passenger-rows open-rows
+                                                        (length newcomers))))))
+    (values writes
+            (loop for (nil newcomers rows) in writes
+                  always (or (null newcomers) rows)))))
+
+(defun write-newcomers (trip writes)
+  "Write the newcomers of WRITES, as PASSENGER-WRITES gives them for TRIP,
+to their rows."
+  (loop for (col newcomers rows) in writes
+        do (write-column-rows trip col rows newcomers)))
+
 (defun write-passengers (trip passengers)
-  "Write PASSENGERS (list of initials) into TRIP's dep and ret columns.
+  "Write PASSENGERS (list of initials) into TRIP's dep and ret columns, and
+return TRIP, or NIL, having printed why, when a column has no room for them.
    Passengers already present in a column are skipped for that column.
-   Writes to the spreadsheet using the trip's sheet-name.
-   TRIP must be current: the rows written are counted from the passengers it
-   already carries, so a stale TRIP writes over whoever was added since.
+   Writes to the spreadsheet using the trip's sheet-name, to the rows
+   PASSENGER-WRITES picks.
+   TRIP must be current: the rows written are those it found blank, so a
+   stale TRIP writes over whoever was added since.
    ADD-PASSENGERS is the entry point that guarantees that."
-  (let ((new-dep (filter-new-passengers passengers (trip-dep-passengers trip)))
-        (new-ret (filter-new-passengers passengers (trip-ret-passengers trip))))
-    (write-column trip (trip-dep-col trip)
-                  (+ *passenger-row-offset* (length (trip-dep-passengers trip)))
-                  new-dep)
-    (write-column trip (trip-ret-col trip)
-                  (+ *passenger-row-offset* (length (trip-ret-passengers trip)))
-                  new-ret)
-    (let* ((added (remove-duplicates (append new-dep new-ret) :test #'string-equal))
-           (skipped (set-difference passengers added :test #'string-equal)))
-      (when added
-        (format t "Added ~{~a~^, ~} to ~a ~a trip (~a)~%"
-                added (trip-vehicle trip) (trip-destination trip) (trip-day trip)))
-      (when skipped
-        (format t "Skipped (already booked): ~{~a~^, ~}~%" skipped)))
-    trip))
+  (multiple-value-bind (writes room) (passenger-writes trip passengers)
+    (let ((added (remove-duplicates (loop for (nil newcomers) in writes append newcomers)
+                                    :test #'string-equal)))
+      (cond
+        ((not room)
+         (format t "The ~a trip to ~a on ~a has no blank row left for ~{~a~^, ~}, so nobody was added.~%"
+                 (trip-vehicle trip) (trip-destination trip) (trip-day trip) added)
+         nil)
+        (t
+         (write-newcomers trip writes)
+         (let ((skipped (set-difference passengers added :test #'string-equal)))
+           (when added
+             (format t "Added ~{~a~^, ~} to ~a ~a trip (~a)~%"
+                     added (trip-vehicle trip) (trip-destination trip) (trip-day trip)))
+           (when skipped
+             (format t "Skipped (already booked): ~{~a~^, ~}~%" skipped)))
+         trip)))))
 
 (defun add-passengers (trip passengers &key (verify t))
   "Add PASSENGERS (list of initials) to TRIP in both dep and ret columns, and
@@ -569,7 +673,10 @@ which describes the checks."
 and return the slot written, or NIL, having printed why, when nothing was.
 Unless VERIFY is NIL, SLOT's sheet is re-read immediately before the first
 write (REFRESH-TRIP) and CHOOSE-SLOT's checks run again against it, so a
-booking decided on a stale snapshot cannot write over one made since."
+booking decided on a stale snapshot cannot write over one made since.
+The passengers go to the blank rows of SLOT's columns (PASSENGER-WRITES), so
+a note written there (\"unavailable\") is not written over; when they do not
+fit, nothing is written at all."
   (when verify
     (multiple-value-bind (start end) (request-window dep-time ret-time)
       (multiple-value-bind (current fresh-trips) (refresh-trip slot)
@@ -590,13 +697,17 @@ booking decided on a stale snapshot cannot write over one made since."
                (princ obstacle)
                (return-from write-booking nil)))))
         (setf slot current))))
-  (let ((dep-col (trip-dep-col slot))
-        (ret-col (trip-ret-col slot)))
-    (write-cell slot dep-col *destination-row-offset* destination)
-    (write-cell slot dep-col *time-row-offset* dep-time)
-    (write-cell slot ret-col *time-row-offset* ret-time)
-    (write-column slot dep-col *passenger-row-offset* passengers)
-    (write-column slot ret-col *passenger-row-offset* passengers))
+  (multiple-value-bind (writes room) (passenger-writes slot passengers)
+    (unless room
+      (format t "The ~a on ~a has no blank row left for ~{~a~^, ~}, so nothing was booked.~%"
+              (trip-vehicle slot) day passengers)
+      (return-from write-booking nil))
+    (let ((dep-col (trip-dep-col slot))
+          (ret-col (trip-ret-col slot)))
+      (write-cell slot dep-col *destination-row-offset* destination)
+      (write-cell slot dep-col *time-row-offset* dep-time)
+      (write-cell slot ret-col *time-row-offset* ret-time)
+      (write-newcomers slot writes)))
   (format t "Created ~a booking on ~a → ~a (~a - ~a) for ~{~a~^, ~}~%"
           (trip-vehicle slot) day destination dep-time ret-time passengers)
   slot)

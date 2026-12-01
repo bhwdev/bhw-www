@@ -869,6 +869,39 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                      (reverse (subseq posted 0 2)))))
         (ok (= 4 (length posted)))))))
 
+(deftest scheduler-tick-passenger-under-a-gap
+  ;; Someone taken off today's DGH by clearing their cell left a blank row
+  ;; between BW and JC; the sheet was read down to that row only, so JC had
+  ;; no reminder.  Here the sheet itself is read, through the real parse.
+  (let* ((blank (make-list 13 :initial-element ""))
+         (rows (list (list* "" "" "TEST SHEET" (make-list 10 :initial-element ""))
+                     blank
+                     (list (bn:format-booking-day (bn:today))
+                           "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
+                     (list "" "" "" "" "" "SHMS" "" "" "" "" "" "" "")
+                     (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
+                     (list "" "" "" "" "" "8:35 am" "12 pm" "" "" "" "" "" "")
+                     (list "" "" "" "" "" "BW" "BW" "" "" "" "" "" "")
+                     blank
+                     (list "" "" "" "" "" "JC" "JC" "" "" "" "" "" "")))
+         (posted '())
+         (sb::*reminder-lead-minutes* 30)
+         (sb::*sent-reminders* (make-hash-table :test #'equal))
+         (sb::*sent-reminders-date* (sb::today-date-key)))
+    (with-mocked-functions ((db:all-slack-subscriptions (lambda () '(("U5" . "JC"))))
+                            (vb::find-week-sheet (lambda (date) (declare (ignore date)) "test"))
+                            (vb:read-sheet (lambda (name) (declare (ignore name)) rows))
+                            (vb:trip-departure-universal-time
+                             (lambda (tr) (declare (ignore tr)) (+ (get-universal-time) 100)))
+                            (vb:trip-return-universal-time
+                             (lambda (tr) (declare (ignore tr)) (+ (get-universal-time) 7200)))
+                            (sb::post-slack-message
+                             (lambda (channel text) (push (cons channel text) posted))))
+      (let ((*error-output* (make-broadcast-stream)))
+        (sb::scheduler-tick)
+        (ok (equal '(("U5" . "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC is a passenger."))
+                   posted))))))
+
 (deftest scheduler-tick-return-on-another-van
   ;; The sheet of Wednesday 2026-11-18: BW went out at 8:35 am on CG's LGH
   ;; trip, whose return CG drove at "*12:30 pm" without BW, and came back at

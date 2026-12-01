@@ -428,6 +428,80 @@ rows put in or taken out by hand."
                    (and (search "View failed [" (format nil "~{~A~}" (if (listp reply) reply (list reply))))
                         "failed"))))))))
 
+(defun passenger-column ()
+  "A column of a block's passenger rows as people leave it: initials, cells
+cleared when someone was taken off, notes, and now and then anything."
+  (loop repeat (below 11)
+        collect (case (below 10)
+                  ((0 1 2 3) (pick '("BW" "MM" "DM" "CG" "JC" "DMM" "GG" "C&S" "?")))
+                  ((4 5 6) "")
+                  (7 (pick '("unavailable" "Unavailable " "no driver")))
+                  (t (random-cell)))))
+
+(defun apply-writes (rows)
+  "A mock of VB::WRITE-RANGE writing its values into ROWS, a fixture sheet's
+rows, as the web app would write them into the tab."
+  (lambda (range values &key sheet-name)
+    (declare (ignore sheet-name))
+    (cl-ppcre:register-groups-bind (column (#'parse-integer first))
+        ("^([A-Z])(\\d+)(?::[A-Z]\\d+)?$" range)
+      (loop for (value) in values
+            for row from (1- first)
+            do (setf (nth (- (char-code (char column 0)) (char-code #\A)) (nth row rows))
+                     value)))))
+
+(deftest passengers-added-to-a-sheet
+  (with-seed (5)
+    (holds "passengers added to a trip, or booked into an empty van, are read back
+with everyone on it before, its driver first still, and no cell but a blank one
+written"
+           2000 (lambda ()
+                  (list (passenger-column) (passenger-column)
+                        (loop repeat (1+ (below 3))
+                              collect (pick '("BW" "MM" "DM" "CG" "JC" "XX" "YY" "ZZ")))
+                        (chance 0.5)))
+           (lambda (dep ret newcomers create)
+             (let* ((rows (vb-tests::make-test-sheet
+                           (if create
+                               (vb-tests::make-block "Monday April 6" '() '()
+                                                     (list :dgh (list dep ret)))
+                               (vb-tests::make-block "Monday April 6" '(:dgh "SHMS")
+                                                     '(:dgh ("8:35 am" "10:30 am"))
+                                                     (list :dgh (list dep ret))))))
+                    (before (mapcar #'copy-list rows))
+                    (trip (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
+                                :key #'vb:trip-vehicle))
+                    (written (let ((*standard-output* (make-broadcast-stream)))
+                               (with-mocked-functions ((vb::write-range (apply-writes rows)))
+                                 (if create
+                                     (vb::write-booking trip "Monday April 6" "Pool" "7 pm" "9 pm"
+                                                        newcomers :verify nil)
+                                     (vb::write-passengers trip newcomers)))))
+                    (after (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
+                                 :key #'vb:trip-vehicle)))
+               (flet ((kept-p (old new)
+                        (and (every (lambda (p) (member p new :test #'string-equal)) old)
+                             (or (null old) (string-equal (first old) (first new)))
+                             (or (not written)
+                                 (every (lambda (p) (member p new :test #'string-equal))
+                                        newcomers)))))
+                 (cond
+                   ((not (kept-p (vb:trip-dep-passengers trip) (vb:trip-dep-passengers after)))
+                    (format nil "going out: ~S then ~S" (vb:trip-dep-passengers trip)
+                            (vb:trip-dep-passengers after)))
+                   ((not (kept-p (vb:trip-ret-passengers trip) (vb:trip-ret-passengers after)))
+                    (format nil "coming back: ~S then ~S" (vb:trip-ret-passengers trip)
+                            (vb:trip-ret-passengers after)))
+                   ((loop for old-row in before
+                          for new-row in rows
+                          thereis (loop for old in old-row
+                                        for new in new-row
+                                        thereis (and (vb::non-blank-p old)
+                                                     (string/= old new))))
+                    "a cell that was not blank was written over")
+                   ((and (not written) (not (equal before rows)))
+                    "the sheet was written though nobody was added"))))))))
+
 ;;; A page's websocket
 
 (defun frames ()

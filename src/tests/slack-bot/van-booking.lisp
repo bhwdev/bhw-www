@@ -159,7 +159,34 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
 
   (testing "empty-column"
       (let ((rows '(("" "" "" "" "" "" ""))))
-        (ok (equal '() (vb::collect-passengers rows 0 5 10))))))
+        (ok (equal '() (vb::collect-passengers rows 0 5 10)))))
+
+  (testing "passes over a cleared cell"
+      ;; Clearing DM's cell left a gap; CG, under it, is still on the trip.
+      (let ((rows '(("" "" "" "" "" "MM" "")
+                    ("" "" "" "" "" "" "")
+                    ("" "" "" "" "" "CG" "")
+                    ("" "" "" "" "" "" ""))))
+        (ok (equal '(("MM" "CG") (0 2) (1 3))
+                   (multiple-value-list (vb::collect-passengers rows 0 5 10))))))
+
+  (testing "a note is neither a passenger nor room for one"
+      (let ((rows '(("" "" "" "" "" "" "")
+                    ("" "" "" "" "" "unavailable " "")
+                    ("" "" "" "" "" "BW" "")
+                    ("" "" "" "" "" "C&S" "")
+                    ("" "" "" "" "" "?" ""))))
+        (ok (equal '(("BW" "C&S" "?") (2 3 4) (0))
+                   (multiple-value-list (vb::collect-passengers rows 0 5 10))))))
+
+  (testing "stops at the next block's header row"
+      ;; A return column is blank on a header row (its label is over the
+      ;; departure column), so the row is known by \"Chevy\" in column C.
+      (let ((rows '(("" "" "" "" "" "" "MM")
+                    ("" "" "" "" "" "" "")
+                    ("" "" "Chevy" "" "" "DGH" "")
+                    ("" "" "" "" "" "" "XX"))))
+        (ok (equal '("MM") (vb::collect-passengers rows 0 6 10))))))
 
 ;;; --- Unit tests: parse-schedule ---
 
@@ -410,9 +437,70 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
   (testing "wrong-day"
     (ng (vb::find-empty-slot (slot-trips) "Tuesday"))))
 
+(deftest passengers-under-a-cleared-cell
+  ;; Taking someone off a trip by clearing their cell left a gap, and the
+  ;; parse stopped there: those written under it were off the trip, so the
+  ;; scheduler reminded none of them.
+  (let* ((block (make-block "Monday April 20           Monday April 20"
+                            '(:dgh "SHMS" :lgh "Shrine")
+                            '(:dgh ("8:35 am" "10:30 am") :lgh ("5:00 pm" "8:00 pm"))
+                            '(:dgh (("BW" "" "JC" "" "DM") ("BW" "" "" "JC"))
+                              :lgh (("" "unavailable") ()))))
+         ;; What the live tab has under its last block, in the Chevy columns.
+         (footer '(("" "" "" "" "" "" "" "" "" "" "" "" "")
+                   ("" "" "SECTION RESERVED FOR FORMULAS" "" "" "" "" "" "" "" "" "" "")
+                   ("" "" "Weekday" "Month" "Day" "" "" "" "" "" "" "" "")
+                   ("" "" "Monday" "April" "20" "" "" "" "" "" "" "" "")))
+         (trips (vb::parse-schedule (append (make-test-sheet block) footer)
+                                    :sheet-name "Apr 20-26"))
+         (dgh (find :dgh trips :key #'trip-vehicle))
+         (lgh (find :lgh trips :key #'trip-vehicle))
+         (chevy (find :chevy trips :key #'trip-vehicle)))
+    (testing "everyone under a gap is read, at the row they are on"
+      (ok (equal '("BW" "JC" "DM") (trip-dep-passengers dgh)))
+      (ok (equal '(4 6 8) (vb::trip-dep-passenger-rows dgh)))
+      (ok (equal '(5 7 9 10 11 12 13) (vb::trip-dep-open-rows dgh)))
+      (ok (equal '("BW" "JC") (trip-ret-passengers dgh)))
+      (ok (equal '(4 7) (vb::trip-ret-passenger-rows dgh))))
+    (testing "a note under a gap is nobody, and nobody drives"
+      (ok (equal '() (trip-dep-passengers lgh))))
+    (testing "the rows under a tab's last block are no passengers"
+      (ok (equal '() (trip-dep-passengers chevy)))
+      (ok (equal '() (trip-ret-passengers chevy))))
+    (testing "the scheduler's lookups find them"
+      (ok (equal (list dgh) (vb::trips-for-passenger-today "DM" trips)))
+      (ok (equal (list dgh) (vb::trips-for-return-passenger-today "JC" trips)))
+      (ok (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC, DM are passengers."
+                   (vb::remind-departure dgh))))))
+
 ;;; --- Unit tests: print-trip ---
 
 ;;; --- Unit tests: add-passengers deduplication ---
+
+(defun parsed-trip (vehicle dep ret &key (destination "SHMS"))
+  "The VEHICLE trip to DESTINATION of a one-block fixture sheet (tab \"test\",
+block header on row 3, \"Monday\") whose VEHICLE columns hold DEP and RET,
+lists of cells from the first passenger row down (\"\" for a cleared one),
+as PARSE-SCHEDULE reads it: WRITE-PASSENGERS writes to the rows it found."
+  (find vehicle
+        (vb::parse-schedule
+         (make-test-sheet (make-block "Monday" (list vehicle destination) '()
+                                      (list vehicle (list dep ret))))
+         :sheet-name "test")
+        :key #'trip-vehicle))
+
+(defun recorded-writes (thunk)
+  "The (RANGE VALUES) of every VB::WRITE-RANGE THUNK makes, in order, none
+of them made."
+  (let ((writes '()))
+    (with-mocked-functions ((vb::write-range
+                             (lambda (range values &key sheet-name)
+                               (declare (ignore sheet-name))
+                               (push (list range values) writes))))
+      (let ((*standard-output* (make-broadcast-stream)))
+        (funcall thunk)))
+    (reverse writes)))
+
 
 (deftest add-passengers-dedup
     ;; The writer itself, called directly: ADD-PASSENGERS re-reads the sheet
@@ -429,10 +517,7 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
                        (declare (ignore sheet-name))
                        (when (search "F" range)
                          (setf dep-written (mapcar #'car values)))))
-               (let ((trip (make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
-                                      :dep-passengers '("MM" "DM") :ret-passengers '()
-                                      :block-start-row 3 :dep-col 5 :ret-col 6
-                                      :sheet-name "test")))
+               (let ((trip (parsed-trip :dgh '("MM" "DM") '())))
                  (vb::write-passengers trip '("MM" "DM" "CG"))
                  (ok (equal '("CG") dep-written))))
           (setf (symbol-function 'vb::write-range) original))))
@@ -448,10 +533,7 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
                        (declare (ignore sheet-name))
                        (when (search "G" range)
                          (setf ret-written (mapcar #'car values)))))
-               (let ((trip (make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
-                                      :dep-passengers '() :ret-passengers '("MM")
-                                      :block-start-row 3 :dep-col 5 :ret-col 6
-                                      :sheet-name "test")))
+               (let ((trip (parsed-trip :dgh '() '("MM"))))
                  (vb::write-passengers trip '("MM" "CG"))
                  (ok (equal '("CG") ret-written))))
           (setf (symbol-function 'vb::write-range) original))))
@@ -466,10 +548,7 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
                      (lambda (range values &key sheet-name)
                        (declare (ignore range values sheet-name))
                        (incf write-count)))
-               (let ((trip (make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
-                                      :dep-passengers '("MM") :ret-passengers '("MM")
-                                      :block-start-row 3 :dep-col 5 :ret-col 6
-                                      :sheet-name "test")))
+               (let ((trip (parsed-trip :dgh '("MM") '("MM"))))
                  (vb::write-passengers trip '("MM"))
                  (ok (= 0 write-count))))
           (setf (symbol-function 'vb::write-range) original))))
@@ -485,10 +564,7 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
                        (declare (ignore sheet-name))
                        (when (search "F" range)
                          (setf dep-written (mapcar #'car values)))))
-               (let ((trip (make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
-                                      :dep-passengers '("MM") :ret-passengers '()
-                                      :block-start-row 3 :dep-col 5 :ret-col 6
-                                      :sheet-name "test")))
+               (let ((trip (parsed-trip :dgh '("MM") '())))
                  (vb::write-passengers trip '("mm" "CG"))
                  (ok (equal '("CG") dep-written))))
           (setf (symbol-function 'vb::write-range) original))))
@@ -501,13 +577,70 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
                (setf (symbol-function 'vb::write-range)
                      (lambda (range values &key sheet-name)
                        (declare (ignore range values sheet-name))))
-               (let* ((trip (make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
-                                       :dep-passengers '() :ret-passengers '()
-                                       :block-start-row 3 :dep-col 5 :ret-col 6
-                                       :sheet-name "test"))
+               (let* ((trip (parsed-trip :dgh '() '()))
                       (result (vb::write-passengers trip '("MM"))))
                  (ok (eq trip result))))
           (setf (symbol-function 'vb::write-range) original)))))
+
+(deftest write-passengers-around-gaps
+  ;; Someone taken off a trip leaves a blank cell among its passengers.
+  ;; Newcomers fill such a gap before going under the last passenger, and
+  ;; nobody below the gap is written over: appending at the first passenger
+  ;; row plus the count, as the writer did, wrote over JC here.
+  (testing "a newcomer fills the gap, and JC below it stays"
+    (ok (equal '(("F8:F8" (("DM"))) ("G8:G8" (("DM"))))
+               (recorded-writes
+                (lambda () (vb::write-passengers
+                            (parsed-trip :dgh '("BW" "" "JC") '("BW" "" "JC"))
+                            '("DM")))))))
+  (testing "the gap first, then under the last passenger, one write per run of rows"
+    (ok (equal '(("F8:F8" (("DM"))) ("F10:F11" (("GG") ("CG")))
+                 ("G7:G9" (("DM") ("GG") ("CG"))))
+               (recorded-writes
+                (lambda () (vb::write-passengers
+                            (parsed-trip :dgh '("BW" "" "JC") '())
+                            '("DM" "GG" "CG")))))))
+  (testing "a blank row above the first passenger is left: the first drives"
+    (ok (equal '(("F9:F9" (("DM"))) ("G7:G7" (("DM"))))
+               (recorded-writes
+                (lambda () (vb::write-passengers
+                            (parsed-trip :dgh '("" "BW") '())
+                            '("DM")))))))
+  (testing "a note is not written over"
+    (ok (equal '(("F7:F7" (("DM"))) ("F9:F9" (("GG"))) ("G7:G8" (("DM") ("GG"))))
+               (recorded-writes
+                (lambda () (vb::write-passengers
+                            (parsed-trip :dgh '("" "unavailable") '())
+                            '("DM" "GG")))))))
+  (testing "no blank row left: nothing is written and nobody is added"
+    (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
+           (trip (parsed-trip :dgh ten '()))
+           (result :not-called))
+      (ok (equal '() (recorded-writes
+                      (lambda () (setf result (vb::write-passengers trip '("DM")))))))
+      (ng result))))
+
+(deftest write-booking-around-a-note
+  ;; An empty vehicle can carry a note in its passenger rows: the LGH of
+  ;; Wednesday December 2's second block on the "Nov 30-Dec 6" tab had
+  ;; "unavailable" on its fourth.  A booking wrote its passengers from the
+  ;; first passenger row down, over the note.
+  (let ((slot (parsed-trip :lgh '("" "" "" "unavailable") '() :destination ""))
+        (book (lambda (slot passengers)
+                (lambda ()
+                  (vb::write-booking slot "Monday" "Shrine" "5:00 pm" "8:00 pm"
+                                     passengers :verify nil)))))
+    (testing "the passengers go round the note"
+      (ok (equal '(("I4" (("Shrine"))) ("I6" (("5:00 pm"))) ("J6" (("8:00 pm")))
+                   ("I7:I9" (("BW") ("DM") ("CG"))) ("I11:I11" (("JC")))
+                   ("J7:J10" (("BW") ("DM") ("CG") ("JC"))))
+                 (recorded-writes (funcall book slot '("BW" "DM" "CG" "JC"))))))
+    (testing "more than fit: nothing is written, the destination neither"
+      (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
+             (result :not-called))
+        (ok (equal '() (recorded-writes
+                        (lambda () (setf result (funcall (funcall book slot ten)))))))
+        (ng result)))))
 
 (deftest print-trip
   (testing "basic-format"
