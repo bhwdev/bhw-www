@@ -220,8 +220,10 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
 ;;; Trip windows
 
 (defun reference-request-window (dep-time ret-time)
+  ;; the return is read after the departure, as the caller reads it since
+  ;; 2026-12-07 (SHEET-CLOCK): the book is compared on the same minutes
   (let ((start (vb::sheet-clock dep-time))
-        (end (vb::sheet-clock ret-time)))
+        (end (vb::sheet-clock ret-time dep-time)))
     (when (and start end (< start end))
       (values start end))))
 
@@ -237,7 +239,7 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
 
 (defparameter *clock-cells*
   '(nil "" "TBD" "8:00 am" "*8:30 am" "9:00 am" "9:30" "10 am" "12:30 pm" "1:00 pm"
-    "midnight" "11:59 pm")
+    "midnight" "11:59 pm" "1130" "1730" "0830")
   "Cells of the sheet's time rows, as people write them, readable or not.")
 
 (deftest windows-as-before

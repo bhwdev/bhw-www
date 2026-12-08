@@ -406,6 +406,29 @@ new parser's terms (no articles in destinations, no default day).")
                 (bn:parse-booking "to the dentist for MM tomorrow 9am to noon"
                                   :known-destinations '("SHMS" "Pool"))))))
 
+(deftest host-time-zone
+  ;; LOCAL-TIME reads its zone when it is loaded.  The executable, saved from
+  ;; a Guix build container without /etc/localtime, kept UTC, so from 7 pm EST
+  ;; the bot took Tuesday for today (2026-12-07): its reminders came a day early.
+  (let ((local-time:*default-timezone* local-time:+utc-zone+)
+        (log (make-string-output-stream))
+        ;; Monday December 7 2026, 7:25 pm EST
+        (evening (local-time:encode-timestamp 0 0 25 0 8 12 2026
+                                              :timezone local-time:+utc-zone+)))
+    (let ((*error-output* log))
+      (bn:use-host-time-zone
+       (asdf:system-relative-pathname :local-time "zoneinfo/America/Toronto")))
+    (ok (= -18000 (local-time:timestamp-subtimezone evening local-time:*default-timezone*)))
+    (let ((bn:*now* evening))
+      (ok (= 7 (local-time:timestamp-day (bn:today)))))
+    ;; no zone file: UTC, as the C library takes it, and a line in the log
+    (let ((*error-output* log))
+      (bn:use-host-time-zone #p"/nonexistent/localtime"))
+    (ok (eq local-time:+utc-zone+ local-time:*default-timezone*))
+    (ok (search "cannot read /nonexistent/localtime" (get-output-stream-string log)))
+    (let ((bn:*now* evening))
+      (ok (= 8 (local-time:timestamp-day (bn:today)))))))
+
 (deftest day-phrase-reading
   ;; Pinned to Wednesday April 22 2026.
   (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 22 4 2026)))
@@ -475,9 +498,21 @@ new parser's terms (no articles in destinations, no default day).")
                                 (1170 "7.30pm") (1140 "7 p.m.") (1260 "nine o'clock pm")
                                 (540 "nine o’clock") (0 "12 am") (720 "12:00 pm")
                                 (1140 "19:00") (900 "15pm") (720 "noon") (0 "midnight")
+                                ;; the 24-hour clock, with or without a colon:
+                                ;; a leading zero is the morning, as written
+                                (1050 "1730") (1050 "17:30") (1045 "1725") (690 "1130")
+                                (720 "1200") (0 "0000") (510 "0830") (90 "0130")
+                                (90 "01:30") (330 "05:30") (1410 "1130pm") (810 "0130 pm")
+                                (nil "2400") (nil "1760") (nil "930") (nil "17305")
                                 (nil "24") (nil "9:60") (nil "TBD") (nil "") (nil nil))
         do (ok (eql minutes (bn:parse-clock text))
-               (format nil "~s reads as ~a" text minutes))))
+               (format nil "~s reads as ~a" text minutes)))
+  ;; whether a time read as the morning could as well be the evening
+  (loop for (evening-too text) in '((t "9:30") (t "1130") (t "6") (t "nine o'clock")
+                                    (nil "5") (nil "12:30") (nil "0930") (nil "9:30 am")
+                                    (nil "19:00") (nil "noon") (nil "TBD"))
+        do (ok (eq evening-too (nth-value 1 (bn:parse-clock text)))
+               (format nil "~s could be the evening: ~a" text evening-too))))
 
 (deftest month-number
   ;; the months as the sheet's tab names abbreviate them, among others

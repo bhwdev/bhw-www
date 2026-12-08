@@ -345,7 +345,7 @@ problem (true) rather than NIL."
 (defun random-cell ()
   (if (chance 0.6)
       ""
-      (some-string :tokens '("8:35 am" "*12:30 pm" "4:55" "9am" "TBD" "13:00 pm" "BW" "MM" "SHMS" "Dep." "Chevy")
+      (some-string :tokens '("8:35 am" "*12:30 pm" "4:55" "9am" "TBD" "13:00 pm" "1730" "0130" "BW" "MM" "SHMS" "Dep." "Chevy")
                    :seeds '("BW" "SHMS" "10:30 am"))))
 
 (defun random-sheet ()
@@ -389,12 +389,12 @@ rows put in or taken out by hand."
     (holds "a date range for /view is read, or not, without error"
            5000 (lambda () (list (booking-text)))
            (lambda (text) (vb::date-range-phrase-p text) nil))
-    (holds "a time cell is minutes of a day, or none"
-           5000 (lambda () (list (random-cell)))
-           (lambda (cell)
-             (let ((minutes (vb::sheet-clock cell)))
-               (and minutes (not (and (integerp minutes) (<= 0 minutes 1439)))
-                    (format nil "~S" minutes)))))
+    (holds "a time cell is minutes of a day, or none, alone or as a return"
+           5000 (lambda () (list (random-cell) (random-cell)))
+           (lambda (cell departure)
+             (loop for minutes in (list (vb::sheet-clock cell) (vb::sheet-clock cell departure))
+                   when (and minutes (not (and (integerp minutes) (<= 0 minutes 1439))))
+                     return (format nil "~S" minutes))))
     (holds "a sheet is read without error"
            1000 #'(lambda () (list (random-sheet)))
            (lambda (rows) (vb::parse-schedule rows :sheet-name "Apr 6-12") nil))

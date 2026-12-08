@@ -936,8 +936,8 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                               ;; a cell's time, read as the sweep reads it, taken
                               ;; as that far from now as it is from CLOCK
                               (vb::today-universal-time
-                               (lambda (time-str)
-                                 (let ((minutes (vb::sheet-clock time-str)))
+                               (lambda (time-str &optional departure)
+                                 (let ((minutes (vb::sheet-clock time-str departure)))
                                    (and minutes
                                         (+ (get-universal-time) (* 60 (- minutes clock)))))))
                               (sb::post-slack-message
@@ -991,8 +991,8 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                             ("UGG" . "GG") ("UJC" . "JC"))))
                               (vb:todays-trips (lambda () (list dgh chevy)))
                               (vb::today-universal-time
-                               (lambda (time-str)
-                                 (let ((minutes (vb::sheet-clock time-str)))
+                               (lambda (time-str &optional departure)
+                                 (let ((minutes (vb::sheet-clock time-str departure)))
                                    (and minutes
                                         (+ (get-universal-time) (* 60 (- minutes clock)))))))
                               (sb::post-slack-message

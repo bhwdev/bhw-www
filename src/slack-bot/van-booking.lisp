@@ -360,21 +360,36 @@ under the last block of a tab."
 ;;; two trips that run at the same time.
 
 (defparameter *clock-in-cell-regex*
-  "(?i)(?<!\\d)\\d{1,2}(?:[:.]\\d{2}(?:\\s*[ap]\\.?m\\.?)?|\\s*[ap]\\.?m\\.?)"
+  "(?i)(?<!\\d)(?:\\d{1,2}(?:[:.]\\d{2}(?:\\s*[ap]\\.?m\\.?)?|\\s*[ap]\\.?m\\.?)|\\d{4}(?!\\d)(?:\\s*[ap]\\.?m\\.?)?)"
   "Regex matching a time of day written inside other text: hours with minutes
-or am/pm, or both (\"12:30 pm\", \"4:55\", \"9am\").  A bare number is not
-taken for a time.")
+or am/pm, or both (\"12:30 pm\", \"4:55\", \"9am\"), or four digits, the
+24-hour clock's hours and minutes without a colon (\"1730\").  A bare number
+of one to three digits is not taken for a time.")
 
-(defun sheet-clock (cell)
-  "Minutes since midnight for the time of day CELL, a time cell of the sheet,
-shows, or NIL.  People mark cells by hand (\"*12:30 pm\"), so a cell that is
-not a time as a whole (PARSE-CLOCK) is read by its first time of day
-(*CLOCK-IN-CELL-REGEX*).  A time left unread costs its leg the reminder and
-its trip the clash window."
+(defun cell-clock (cell)
+  "PARSE-CLOCK's two values for CELL, a time cell of the sheet, read as a
+whole or, when it is not a time as a whole, by its first time of day
+(*CLOCK-IN-CELL-REGEX*): people mark cells by hand (\"*12:30 pm\")."
   (when cell
-    (or (parse-clock cell)
-        (let ((span (cl-ppcre:scan-to-strings *clock-in-cell-regex* cell)))
-          (and span (parse-clock span))))))
+    (multiple-value-bind (minutes evening-too) (parse-clock cell)
+      (if minutes
+          (values minutes evening-too)
+          (let ((span (cl-ppcre:scan-to-strings *clock-in-cell-regex* cell)))
+            (and span (parse-clock span)))))))
+
+(defun sheet-clock (cell &optional departure)
+  "Minutes since midnight for the time of day CELL, a time cell of the sheet,
+shows, or NIL (CELL-CLOCK).  A time left unread costs its leg the reminder
+and its trip the clash window.  When DEPARTURE, the cell of the departure
+CELL returns from, is given, a return without am or pm that would come at or
+before it is in the evening when that puts it after the departure: after an
+8:30 pm departure \"1130\" is 11:30 pm, as RESOLVE-TIMES reads a booking's
+\"8:30 pm to 11:30\"."
+  (multiple-value-bind (minutes evening-too) (cell-clock cell)
+    (let ((leaves (and minutes evening-too departure (sheet-clock departure))))
+      (if (and leaves (<= minutes leaves) (< leaves (+ minutes 720)))
+          (+ minutes 720)
+          minutes))))
 
 (defun request-window (dep-time ret-time)
   "Return (values START END), minutes since midnight, for a trip leaving at
@@ -382,8 +397,10 @@ DEP-TIME and back at RET-TIME, or NIL when either is blank, unreadable, or
 the two do not run forwards -- a return before its departure cannot be read
 as a window, and a trip carrying on past midnight is one such pair.  An
 unreadable time must not be taken for midnight, as DEPARTURE-MINUTES takes it.
-The window is bhw/acl2's REQUEST-WINDOW of the times SHEET-CLOCK reads."
-  (let ((window (acl2:request-window (sheet-clock dep-time) (sheet-clock ret-time))))
+The window is bhw/acl2's REQUEST-WINDOW of the times SHEET-CLOCK reads, the
+return's after the departure."
+  (let ((window (acl2:request-window (sheet-clock dep-time)
+                                     (sheet-clock ret-time dep-time))))
     (when window
       (values (first window) (second window)))))
 
@@ -1177,18 +1194,21 @@ trips exist."
      (member initial (trip-ret-passengers tr) :test #'string-equal))
    trips))
 
-(defun today-universal-time (time-str)
+(defun today-universal-time (time-str &optional departure)
   "Return the CL universal-time at which the 12h TIME-STR (\"8:35 am\") falls
-today, or NIL when TIME-STR cannot be read (SHEET-CLOCK)."
-  (let ((mins (sheet-clock time-str)))
+on TODAY, the day whose block TODAYS-TRIPS reads, or NIL when TIME-STR cannot
+be read (SHEET-CLOCK, which reads a return after its DEPARTURE).  The day and
+the time are both LOCAL-TIME's: the day of CL's own clock put a leg of
+tomorrow's block on today's date whenever the two zones disagreed
+(BOOKING-NLP:USE-HOST-TIME-ZONE)."
+  (let ((mins (sheet-clock time-str departure))
+        (day (today)))
     (when mins
-      (multiple-value-bind (s m h day month year)
-          (decode-universal-time (get-universal-time))
-        (declare (ignore s m h))
-        (encode-universal-time 0
-                               (mod mins 60)
-                               (floor mins 60)
-                               day month year)))))
+      (local-time:timestamp-to-universal
+       (local-time:encode-timestamp 0 0 (mod mins 60) (floor mins 60)
+                                    (local-time:timestamp-day day)
+                                    (local-time:timestamp-month day)
+                                    (local-time:timestamp-year day))))))
 
 (defun trip-departure-universal-time (trip)
   "Return the CL universal-time at which TRIP departs today, or NIL.
@@ -1197,8 +1217,9 @@ Combines today's date with TRIP-DEPARTURE's HH:MM (12h format)."
 
 (defun trip-return-universal-time (trip)
   "Return the CL universal-time at which TRIP's return leg leaves today, or
-NIL.  Combines today's date with TRIP-RETURN-TIME's HH:MM (12h format)."
-  (today-universal-time (trip-return-time trip)))
+NIL.  Combines today's date with TRIP-RETURN-TIME's HH:MM (12h format), read
+as a return after TRIP-DEPARTURE (SHEET-CLOCK)."
+  (today-universal-time (trip-return-time trip) (trip-departure trip)))
 
 (defparameter *month-regex*
   (format nil "(?:~{~a~^|~})[a-z]*\\.?"

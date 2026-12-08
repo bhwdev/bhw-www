@@ -36,7 +36,11 @@ systems under `src/`:
 
 `main.lisp` is the composition root: `initialize-application` opens the
 stores, starts the scheduler and CLOG, and has each part register its routes.
-Loading the system opens and starts nothing. An error in a page's handler
+Loading the system opens and starts nothing. It also has local-time read
+`/etc/localtime` again (`booking-nlp:use-host-time-zone`): local-time
+reads its zone only on load, so the executable, saved in a build container
+without one, would keep UTC while CL's `decode-universal-time` follows the
+host; the bot's days and times take local-time's. An error in a page's handler
 is logged with its backtrace (`clog-connection:*break-on-error*`, off by
 default, is for a REPL: in the executable it would exit the process); there
 is no static root, so only `assets/` (and the favicon) of the checkout is

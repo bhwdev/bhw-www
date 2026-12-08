@@ -27,7 +27,7 @@
    #:booking-incomplete-text #:booking-incomplete-preamble
    #:missing-piece-hint #:slot-label
    ;; days and times, shared with van-booking
-   #:*now* #:today #:monday-index #:parse-day #:parse-clock #:month-number
+   #:*now* #:today #:use-host-time-zone #:monday-index #:parse-day #:parse-clock #:month-number
    #:format-time-12h #:format-booking-day #:*month-names*)
   (:documentation
    "Natural-language understanding for van booking requests.
@@ -82,8 +82,40 @@ Relative days (\"tomorrow\", \"Friday\", \"next week\") and the year of a
 month-day written without one are reckoned from it; tests bind it.")
 
 (defun today ()
-  "Midnight at the start of today (see *NOW*), in the local time zone."
+  "Midnight at the start of today (see *NOW*), in the local time zone,
+LOCAL-TIME's (USE-HOST-TIME-ZONE)."
   (local-time:timestamp-minimize-part (or *now* (local-time:now)) :hour))
+
+(defun utc-offsets (universal-time)
+  "The offsets from UTC, in seconds east, at UNIVERSAL-TIME of LOCAL-TIME's
+time zone and of the host's, the one CL's DECODE-UNIVERSAL-TIME reads (its
+zone is in hours west and leaves out daylight saving)."
+  (values (local-time:timestamp-subtimezone
+           (local-time:universal-to-timestamp universal-time)
+           local-time:*default-timezone*)
+          (multiple-value-bind (s m h day month year weekday dst-p zone)
+              (decode-universal-time universal-time)
+            (declare (ignore s m h day month year weekday))
+            (round (* -3600 (- zone (if dst-p 1 0)))))))
+
+(defun use-host-time-zone (&optional (file #p"/etc/localtime"))
+  "Take LOCAL-TIME's time zone, the one TODAY and every day the bot reckons
+are in, from FILE, the host's, else UTC, as the C library takes the host's
+when TZ is unset.  LOCAL-TIME reads it once, when it is loaded, so an image
+saved where there is none -- the executable's, in a Guix build container --
+keeps UTC: from 7 pm EST the reminder scheduler took tomorrow's trips for
+today's (2026-12-07).  Logs when the zone still differs from the host's as
+CL reads it."
+  (handler-case
+      (local-time:define-timezone local-time:*default-timezone* file :load t)
+    (error (c)
+      (setf local-time:*default-timezone* local-time:+utc-zone+)
+      (format *error-output* "time zone: cannot read ~A, so days are UTC's: ~A~%" file c)))
+  (multiple-value-bind (own host) (utc-offsets (get-universal-time))
+    (unless (= own host)
+      (format *error-output*
+              "time zone: the bot's days are ~D s from UTC, the host's clock ~D s~%"
+              own host))))
 
 (defun monday-index (date)
   "The weekday of DATE, a LOCAL-TIME timestamp, from 0 for Monday to 6 for
@@ -448,22 +480,30 @@ way the span's data gets :INHERIT-MERIDIEM-FROM, the time that follows."
 
 (defun parse-clock (text)
   "Minutes since midnight for the time of day TEXT names -- \"7\", \"7:30\",
-\"7.30pm\", \"7 p.m.\", \"nine o'clock pm\", \"19:00\", \"noon\", \"midnight\"
--- or NIL.  An hour from 1 to 5 without am or pm is in the afternoon, one from
-6 to 12 is as written, and one from 13 to 23 is on the 24-hour clock whatever
-am or pm says."
-  (let ((s (string-downcase (string-trim " " (or text "")))))
+\"7.30pm\", \"7 p.m.\", \"nine o'clock pm\", \"19:00\", \"1730\", \"noon\",
+\"midnight\" -- or NIL.  Four digits are hours and minutes, as with a colon
+between them.  An hour from 1 to 5 without am or pm is in the afternoon,
+unless it is written with a leading zero (\"05:30\", \"0530\"), the 24-hour
+clock's; one from 6 to 12 is as written, and one from 13 to 23 is on the
+24-hour clock whatever am or pm says.  The second value is true when TEXT,
+read as the morning, could as well be the evening: an hour from 6 to 11
+without am or pm or a leading zero (\"9:30\", \"1130\")."
+  (let ((s (cl-ppcre:regex-replace "^(\\d{2})(\\d{2})(?!\\d)"
+                                   (string-downcase (string-trim " " (or text "")))
+                                   "\\1:\\2")))
     (cond ((string= s "noon") 720)
           ((string= s "midnight") 0)
           (t (cl-ppcre:register-groups-bind (hour minute meridiem)
                  ("^(\\d{1,2}|[a-z]+)(?:[:.](\\d{2}))?(?:\\s*o['’]?clock)?\\s*(?:([ap])\\.?m\\.?)?$" s)
                (let ((h (small-number hour))
-                     (m (if minute (parse-integer minute) 0)))
+                     (m (if minute (parse-integer minute) 0))
+                     (zero-padded (and (= 2 (length hour)) (char= #\0 (char hour 0)))))
                  (when (and h (<= h 23) (< m 60))
-                   (+ m (* 60 (cond ((> h 12) h)
-                                    (meridiem (+ (mod h 12) (if (string= meridiem "p") 12 0)))
-                                    ((<= 1 h 5) (+ h 12))
-                                    (t h)))))))))))
+                   (values (+ m (* 60 (cond ((> h 12) h)
+                                            (meridiem (+ (mod h 12) (if (string= meridiem "p") 12 0)))
+                                            ((and (<= 1 h 5) (not zero-padded)) (+ h 12))
+                                            (t h))))
+                           (and (not meridiem) (not zero-padded) (<= 6 h 11))))))))))
 
 (defun resolve-time-span (span)
   "Return (values MINUTES-SINCE-MIDNIGHT MERIDIEM-SOURCE PHRASE) for a :TIME

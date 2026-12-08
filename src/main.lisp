@@ -19,6 +19,7 @@
                     (#:reader #:bhw/bible/reader)
                     (#:bot-db #:bhw/slack-bot/database)
                     (#:bot #:bhw/slack-bot/bot)
+                    (#:bot-nlp #:bhw/slack-bot/booking-nlp)
                     (#:plp-db #:bhw/plp/database)
                     (#:plp-live #:bhw/plp/live)
                     (#:plp #:bhw/plp/console)
@@ -279,13 +280,16 @@ its ETag names the theme too, and it varies with the Cookie header."
            (send-file pathname)))))
 
 (defun initialize-application (&key (port 8080))
-  "Open the databases, start the Slack bot's reminder scheduler and serve the
-site, the bible reader and the bot's endpoints on PORT, on localhost.
+  "Take the host's time zone for the bot's days (the image keeps the one it
+was built in), open the databases, start the Slack bot's reminder scheduler
+and serve the site, the bible reader and the bot's endpoints on PORT, on
+localhost.
 
 No static root: the files the site serves are under /assets/ (and
 /favicon.ico), and CLOG serves its own; the checkout's other files, its
 source, are not served."
   (terminate-application)
+  (bot-nlp:use-host-time-zone)
   (bible-db:open-database)
   (bible:open-search-index)
   (bot-db:open-database)

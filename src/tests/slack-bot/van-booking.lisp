@@ -2286,6 +2286,17 @@ or, when SECRET is NIL, empty, which APPS-SCRIPT-SECRET takes as unset."
     (ng (vb::trip-departure-universal-time (make-trip :departure nil)))
     (ng (vb::trip-departure-universal-time (make-trip :departure "garbage"))))
 
+  (testing "a leg is timed on the day its block is read for"
+    ;; TODAYS-TRIPS reads TODAY's block, so its legs fall on TODAY, whatever
+    ;; CL's clock says: on 2026-12-07 at 7:25 pm EST, when LOCAL-TIME's zone
+    ;; was UTC's, Tuesday's 7:55 pm return was timed on Monday and reminded.
+    (let* ((bn:*now* (local-time:timestamp+ (local-time:now) 3 :day))
+           (leaves (local-time:universal-to-timestamp
+                    (vb::today-universal-time "7:55 pm"))))
+      (ok (= (local-time:timestamp-day bn:*now*) (local-time:timestamp-day leaves)))
+      (ok (= 19 (local-time:timestamp-hour leaves)))
+      (ok (= 55 (local-time:timestamp-minute leaves)))))
+
   (testing "passenger-trips-today"
     (let* ((day-str (bn:format-booking-day (bn:today)))
            (sheet (make-test-sheet
@@ -2361,15 +2372,39 @@ or, when SECRET is NIL, empty, which APPS-SCRIPT-SECRET takes as unset."
     (loop for (cell minutes) in '(("8:35 am" 515) ("12 pm" 720) ("4:55" 1015)
                                   ("*12:30 pm" 750) ("12:30 pm*" 750) ("~4:55pm" 1015)
                                   ("**9:35 AM**" 575) ("8:35 am - 9 am" 515)
-                                  ("approx. 9am" 540) ("noon" 720))
+                                  ("approx. 9am" 540) ("noon" 720)
+                                  ;; the 24-hour clock without a colon, which
+                                  ;; left the CHEVY's legs unreminded (Nov 30, Dec 7)
+                                  ("1730" 1050) ("1725" 1045) ("*1730" 1050)
+                                  ("1730*" 1050) ("approx. 0830" 510) ("17:30" 1050))
           do (ok (eql minutes (vb::sheet-clock cell)) cell))
-    ;; no time of day in the cell, or only a bare number
-    (dolist (cell '(nil "" "TBD" "after class" "2 cars" "*"))
+    ;; no time of day in the cell, or only a bare number of up to three digits
+    (dolist (cell '(nil "" "TBD" "after class" "2 cars" "*" "830" "83p" "17305"))
       (ng (vb::sheet-clock cell) (prin1-to-string cell)))
     ;; a trip's window reads its marked cells too
     (ok (equal '(515 750)
                (multiple-value-list
                 (vb::trip-window (make-trip :departure "8:35 am" :return-time "*12:30 pm"))))))
+
+  (testing "a return without am or pm is read after its departure"
+    ;; The CHEVY's "83p" to "1130" of Nov 28: back at 11:30 pm, not 11:30 am.
+    ;; A return is put in the evening only when the morning would bring it
+    ;; back at or before it leaves and the evening after.
+    (loop for (dep ret minutes) in '(("8:30 pm" "1130" 1410) ("8:30 pm" "11:30" 1410)
+                                     ("4:55" "9:30" 1290) ("10 am" "10" 1320)
+                                     ("10 am" "11:30" 690) ("8:30 pm" "11:30 am" 690)
+                                     ("8:30 pm" "0130" 90) ("11 pm" "9:00" 540)
+                                     ("8:30 pm" "12:30" 750) ("TBD" "9:30" 570)
+                                     ("8:30 pm" "*11:30" 1410))
+          do (ok (eql minutes (vb::sheet-clock ret dep))
+                 (format nil "~s back from ~s reads as ~a" ret dep minutes)))
+    ;; the clash window and the return's reminder read it so
+    (let ((trip (make-trip :departure "8:30 pm" :return-time "1130")))
+      (ok (equal '(1230 1410) (multiple-value-list (vb::trip-window trip))))
+      (let ((leaves (local-time:universal-to-timestamp
+                     (vb::trip-return-universal-time trip))))
+        (ok (= 23 (local-time:timestamp-hour leaves)))
+        (ok (= 30 (local-time:timestamp-minute leaves))))))
 
   (testing "remind-departure-wording"
     (ok (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and DM, CG are passengers."
