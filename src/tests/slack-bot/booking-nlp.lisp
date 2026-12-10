@@ -3,7 +3,8 @@
 
 (uiop:define-package #:bhw/tests/slack-bot/booking-nlp
   (:use #:common-lisp)
-  (:import-from #:rove #:deftest #:ok #:ng)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-equal
+                #:with-factors #:integers #:booleans)
   (:local-nicknames (#:bn #:bhw/slack-bot/booking-nlp)
                     (#:nlp #:bhw/slack-bot/nlp))
   (:import-from #:local-time)
@@ -15,6 +16,8 @@ parser was tested with, plus free-form sentences the new pipeline must
 handle.  Add a line there whenever a user's message is misread."))
 
 (in-package #:bhw/tests/slack-bot/booking-nlp)
+
+(defsuite booking-nlp)
 
 ;;; --- Helpers ---
 
@@ -39,25 +42,25 @@ PHRASE such as \"tomorrow\", computed at check time."
   (loop for (key value) on expected by #'cddr
         do (ecase key
              (:destination
-              (ok (equal value (bn:booking-request-destination req)) (format nil "~s: destination" text)))
+              (expect (equal value (bn:booking-request-destination req)) (format nil "~s: destination" text)))
              (:day-like
-              (ok (equal (day-string value) (request-day req)) (format nil "~s: day" text)))
+              (expect (equal (day-string value) (request-day req)) (format nil "~s: day" text)))
              (:day-md
-              (ok (equal (month-day-string value) (request-day req)) (format nil "~s: day" text)))
+              (expect (equal (month-day-string value) (request-day req)) (format nil "~s: day" text)))
              (:day-contains
-              (ok (and (request-day req) (search value (request-day req))) (format nil "~s: day ~s contains ~s" text (request-day req) value)))
+              (expect (and (request-day req) (search value (request-day req))) (format nil "~s: day ~s contains ~s" text (request-day req) value)))
              (:passengers
-              (ok (equal value (bn:booking-request-passengers req)) (format nil "~s: passengers" text)))
+              (expect (equal value (bn:booking-request-passengers req)) (format nil "~s: passengers" text)))
              (:dep-time
-              (ok (equal value (bn:booking-request-dep-time req)) (format nil "~s: departure" text)))
+              (expect (equal value (bn:booking-request-dep-time req)) (format nil "~s: departure" text)))
              (:ret-time
-              (ok (equal value (bn:booking-request-ret-time req)) (format nil "~s: return" text)))
+              (expect (equal value (bn:booking-request-ret-time req)) (format nil "~s: return" text)))
              (:vehicle
-              (ok (eq value (bn:booking-request-vehicle req)) (format nil "~s: vehicle" text)))
+              (expect (eq value (bn:booking-request-vehicle req)) (format nil "~s: vehicle" text)))
              (:missing
-              (ok (equal value (bn:booking-request-missing req)) (format nil "~s: missing" text)))
+              (expect (equal value (bn:booking-request-missing req)) (format nil "~s: missing" text)))
              (:missing-includes
-              (ok (subsetp value (bn:booking-request-missing req)) (format nil "~s: missing ~s includes ~s" text (bn:booking-request-missing req) value))))))
+              (expect (subsetp value (bn:booking-request-missing req)) (format nil "~s: missing ~s includes ~s" text (bn:booking-request-missing req) value))))))
 
 ;;; --- Regression corpus ---
 
@@ -372,41 +375,45 @@ new parser's terms (no articles in destinations, no default day).")
 
 (defparameter *booking-corpus* (append *legacy-corpus* *free-form-corpus*))
 
-(deftest booking-corpus
-  (dolist (entry *booking-corpus*)
-    (destructuring-bind (text &rest expected) entry
-      (check-request text (bn:parse-booking text) expected))))
+(defexperiment booking-corpus
+    (:suite booking-nlp
+     :factors ((entry *booking-corpus*))
+     :claim "each sentence of the corpus is read as it was read when it was added")
+  ;; A point each, so that a sentence that fails, or signals, stops none
+  ;; after it, and the report names it.
+  (destructuring-bind (text &rest expected) entry
+    (check-request text (bn:parse-booking text) expected)))
 
 ;;; --- Focused unit tests ---
 
-(deftest gazetteer
-  (ok (string= "SHMS"
-               (bn:booking-request-destination
-                (bn:parse-booking "add GG to the SHMS trip on Thursday"
-                                  :known-destinations '("SHMS" "Shrine")))))
+(deftest gazetteer (:suite booking-nlp)
+  (expect (string= "SHMS"
+                   (bn:booking-request-destination
+                    (bn:parse-booking "add GG to the SHMS trip on Thursday"
+                                      :known-destinations '("SHMS" "Shrine")))))
   ;; the sheet's spelling is used, not the user's
-  (ok (string= "Saint Marys Church"
-               (bn:booking-request-destination
-                (bn:parse-booking "going to saint marys church for MM tomorrow 9am to noon"
-                                  :known-destinations '("Saint Marys Church")))))
-  (ok (string= "Pool"
-               (bn:booking-request-destination
-                (bn:parse-booking "for GG going to the pool tomorrow" :known-destinations '("Pool")))))
+  (expect (string= "Saint Marys Church"
+                   (bn:booking-request-destination
+                    (bn:parse-booking "going to saint marys church for MM tomorrow 9am to noon"
+                                      :known-destinations '("Saint Marys Church")))))
+  (expect (string= "Pool"
+                   (bn:booking-request-destination
+                    (bn:parse-booking "for GG going to the pool tomorrow" :known-destinations '("Pool")))))
   ;; a known destination that looks like initials is not taken as a passenger
   (let ((req (bn:parse-booking "BW to SJU tomorrow 9am to noon" :known-destinations '("SJU"))))
-    (ok (string= "SJU" (bn:booking-request-destination req)))
-    (ok (equal '("BW") (bn:booking-request-passengers req))))
+    (expect (string= "SJU" (bn:booking-request-destination req)))
+    (expect (equal '("BW") (bn:booking-request-passengers req))))
   ;; ... but without the gazetteer it is (documented limitation)
   (let ((req (bn:parse-booking "BW to SJU tomorrow 9am to noon")))
-    (ok (equal '("BW" "SJU") (bn:booking-request-passengers req)))
-    (ok (member :destination (bn:booking-request-missing req))))
+    (expect (equal '("BW" "SJU") (bn:booking-request-passengers req)))
+    (expect (member :destination (bn:booking-request-missing req))))
   ;; unknown destinations are unaffected by the gazetteer
-  (ok (string= "dentist"
-               (bn:booking-request-destination
-                (bn:parse-booking "to the dentist for MM tomorrow 9am to noon"
-                                  :known-destinations '("SHMS" "Pool"))))))
+  (expect (string= "dentist"
+                   (bn:booking-request-destination
+                    (bn:parse-booking "to the dentist for MM tomorrow 9am to noon"
+                                      :known-destinations '("SHMS" "Pool"))))))
 
-(deftest host-time-zone
+(deftest host-time-zone (:suite booking-nlp)
   ;; LOCAL-TIME reads its zone when it is loaded.  The executable, saved from
   ;; a Guix build container without /etc/localtime, kept UTC, so from 7 pm EST
   ;; the bot took Tuesday for today (2026-12-07): its reminders came a day early.
@@ -418,26 +425,26 @@ new parser's terms (no articles in destinations, no default day).")
     (let ((*error-output* log))
       (bn:use-host-time-zone
        (asdf:system-relative-pathname :local-time "zoneinfo/America/Toronto")))
-    (ok (= -18000 (local-time:timestamp-subtimezone evening local-time:*default-timezone*)))
+    (expect (= -18000 (local-time:timestamp-subtimezone evening local-time:*default-timezone*)))
     (let ((bn:*now* evening))
-      (ok (= 7 (local-time:timestamp-day (bn:today)))))
+      (expect (= 7 (local-time:timestamp-day (bn:today)))))
     ;; no zone file: UTC, as the C library takes it, and a line in the log
     (let ((*error-output* log))
       (bn:use-host-time-zone #p"/nonexistent/localtime"))
-    (ok (eq local-time:+utc-zone+ local-time:*default-timezone*))
-    (ok (search "cannot read /nonexistent/localtime" (get-output-stream-string log)))
+    (expect (eq local-time:+utc-zone+ local-time:*default-timezone*))
+    (expect (search "cannot read /nonexistent/localtime" (get-output-stream-string log)))
     (let ((bn:*now* evening))
-      (ok (= 8 (local-time:timestamp-day (bn:today)))))))
+      (expect (= 8 (local-time:timestamp-day (bn:today)))))))
 
-(deftest day-phrase-reading
+(deftest day-phrase-reading (:suite booking-nlp)
   ;; Pinned to Wednesday April 22 2026.
   (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 22 4 2026)))
     (flet ((reads-as (expected phrase)
              (let ((day (bn:parse-day phrase)))
-               (ok (equal expected
-                          (and day (local-time:format-timestring
-                                    nil day :format '((:year 4) #\- (:month 2) #\- (:day 2)))))
-                   (format nil "~s reads as ~a" phrase expected)))))
+               (expect (equal expected
+                              (and day (local-time:format-timestring
+                                        nil day :format '((:year 4) #\- (:month 2) #\- (:day 2)))))
+                       (format nil "~s reads as ~a" phrase expected)))))
       (reads-as "2026-04-22" "today")
       (reads-as "2026-04-22" "tonight")
       (reads-as "2026-04-23" "tomorrow morning")
@@ -485,15 +492,15 @@ new parser's terms (no articles in destinations, no default day).")
       (reads-as nil "")))
   ;; month-day phrases resolve to the current year even when that date has passed
   (let ((req (bn:parse-booking "for pool for MM on January 2 at 8 am to 9 am")))
-    (ok (= (current-year) (local-time:timestamp-year (bn:booking-request-day-datetime req)))))
+    (expect (= (current-year) (local-time:timestamp-year (bn:booking-request-day-datetime req)))))
   ;; ... and a day-first one resolves at all
   (let ((dt (bn:booking-request-day-datetime
              (bn:parse-booking "MM to the pool on the 22nd of April, 9 am to noon"))))
-    (ok dt)
-    (ok (= 4 (and dt (local-time:timestamp-month dt))))
-    (ok (= 22 (and dt (local-time:timestamp-day dt))))))
+    (expect dt)
+    (expect (= 4 (and dt (local-time:timestamp-month dt))))
+    (expect (= 22 (and dt (local-time:timestamp-day dt))))))
 
-(deftest clock-reading
+(deftest clock-reading (:suite booking-nlp)
   (loop for (minutes text) in '((420 "7") (450 "7:30") (1020 "5") (720 "12")
                                 (1170 "7.30pm") (1140 "7 p.m.") (1260 "nine o'clock pm")
                                 (540 "nine o’clock") (0 "12 am") (720 "12:00 pm")
@@ -505,210 +512,210 @@ new parser's terms (no articles in destinations, no default day).")
                                 (90 "01:30") (330 "05:30") (1410 "1130pm") (810 "0130 pm")
                                 (nil "2400") (nil "1760") (nil "930") (nil "17305")
                                 (nil "24") (nil "9:60") (nil "TBD") (nil "") (nil nil))
-        do (ok (eql minutes (bn:parse-clock text))
-               (format nil "~s reads as ~a" text minutes)))
+        do (expect (eql minutes (bn:parse-clock text))
+                   (format nil "~s reads as ~a" text minutes)))
   ;; whether a time read as the morning could as well be the evening
   (loop for (evening-too text) in '((t "9:30") (t "1130") (t "6") (t "nine o'clock")
                                     (nil "5") (nil "12:30") (nil "0930") (nil "9:30 am")
                                     (nil "19:00") (nil "noon") (nil "TBD"))
-        do (ok (eq evening-too (nth-value 1 (bn:parse-clock text)))
-               (format nil "~s could be the evening: ~a" text evening-too))))
+        do (expect (eq evening-too (nth-value 1 (bn:parse-clock text)))
+                   (format nil "~s could be the evening: ~a" text evening-too))))
 
-(deftest month-number
+(deftest month-number (:suite booking-nlp)
   ;; the months as the sheet's tab names abbreviate them, among others
   (loop for (month word) in '((1 "Jan") (3 "Mar") (4 "apr") (5 "May") (9 "Sept.")
                               (12 "Dec") (1 "January") (nil "Xyz") (nil "Ma")
                               (nil "Week") (nil ""))
-        do (ok (eql month (bn:month-number word))
-               (format nil "~s reads as ~a" word month))))
+        do (expect (eql month (bn:month-number word))
+                   (format nil "~s reads as ~a" word month))))
 
-(deftest coming-weekday-is-one-date-span
+(deftest coming-weekday-is-one-date-span (:suite booking-nlp)
   ;; "this coming Tuesday" is one date span, so "coming" is not left over
   ;; as a destination, and it resolves to a Tuesday
   (let ((req (bn:parse-booking "when is my ride home this coming tuesday")))
-    (ng (bn:booking-request-destination req))
-    (ok (string= "this coming tuesday" (bn:booking-request-day-phrase req)))
-    (ok (search "Tuesday" (bn:booking-request-day req)))))
+    (expect (not (bn:booking-request-destination req)))
+    (expect (string= "this coming tuesday" (bn:booking-request-day-phrase req)))
+    (expect (search "Tuesday" (bn:booking-request-day req)))))
 
-(deftest lowercase-initials
+(deftest lowercase-initials (:suite booking-nlp)
   (flet ((passengers (text &optional known)
            (bn:booking-request-passengers (bn:parse-booking text :known-initials known))))
     ;; without a list of who exists, initials need capitals
-    (ng (passengers "bw and mm to the pool thurs 7-9pm"))
+    (expect (not (passengers "bw and mm to the pool thurs 7-9pm")))
     ;; with one, the lowercase ones are read, upcased, in order
-    (ok (equal '("BW" "MM") (passengers "bw and mm to the pool thurs 7-9pm" '("MM" "BW"))))
-    (ok (equal '("DMM" "CG") (passengers "dmm and cg want the van to the pool thurs 7-9pm"
-                                         '("CG" "DMM"))))
+    (expect (equal '("BW" "MM") (passengers "bw and mm to the pool thurs 7-9pm" '("MM" "BW"))))
+    (expect (equal '("DMM" "CG") (passengers "dmm and cg want the van to the pool thurs 7-9pm"
+                                             '("CG" "DMM"))))
     ;; mixed with capitals, and in mixed case
-    (ok (equal '("BW" "MM") (passengers "BW and mm to the pool tomorrow 7-9pm" '("MM"))))
-    (ok (equal '("DMM") (passengers "Dmm to the pool tomorrow 7-9pm" '("DMM"))))
+    (expect (equal '("BW" "MM") (passengers "BW and mm to the pool tomorrow 7-9pm" '("MM"))))
+    (expect (equal '("DMM") (passengers "Dmm to the pool tomorrow 7-9pm" '("DMM"))))
     ;; a lowercase word nobody goes by is not a passenger
-    (ng (passengers "zz to the pool tomorrow 7-9pm" '("BW")))
+    (expect (not (passengers "zz to the pool tomorrow 7-9pm" '("BW"))))
     ;; nor is a word the sentence needs, even if somebody's initials spell it
-    (ok (equal '("BW") (passengers "bw to the pool on sat 7-9pm" '("BW" "TO" "SAT")))))
+    (expect (equal '("BW") (passengers "bw to the pool on sat 7-9pm" '("BW" "TO" "SAT")))))
   ;; a short destination stays the destination
   (let ((req (bn:parse-booking "take bw to the gym tomorrow 7-9pm" :known-initials '("BW"))))
-    (ok (equal '("BW") (bn:booking-request-passengers req)))
-    (ok (string= "gym" (bn:booking-request-destination req)))
-    (ng (bn:booking-request-missing req)))
+    (expect (equal '("BW") (bn:booking-request-passengers req)))
+    (expect (string= "gym" (bn:booking-request-destination req)))
+    (expect (not (bn:booking-request-missing req))))
   ;; the words that could be somebody's initials, so BOOK-NATURAL knows
   ;; whether reading the sheet's might help
-  (ok (equal '("bw" "mm") (bn:possible-initials "bw and mm to the pool thurs 7-9pm")))
-  (ok (equal '("gym") (bn:possible-initials "take the van to the gym on sat")))
-  (ng (bn:possible-initials "for the pool for MM 8 am to 10 am"))
-  (ng (bn:possible-initials "tomorrow at 8 am")))
+  (expect (equal '("bw" "mm") (bn:possible-initials "bw and mm to the pool thurs 7-9pm")))
+  (expect (equal '("gym") (bn:possible-initials "take the van to the gym on sat")))
+  (expect (not (bn:possible-initials "for the pool for MM 8 am to 10 am")))
+  (expect (not (bn:possible-initials "tomorrow at 8 am"))))
 
-(deftest time-roles
+(deftest time-roles (:suite booking-nlp)
   (flet ((times (text)
            (let ((r (bn:parse-booking text)))
              (list (bn:booking-request-dep-time r) (bn:booking-request-ret-time r)))))
-    (ok (equal '("8:00 am" "10:00 am") (times "at 8 am to 10 am")))
-    (ok (equal '(nil "10:00 am") (times "back by 10 am")))
-    (ok (equal '("8:00 am" nil) (times "leaving at 8 am")))
-    (ok (equal '("8:00 am" nil) (times "at 8 am")))
-    (ok (equal '("8:30 am" "11:00 am") (times "leaving at 8:30 and back around 11")))
-    (ok (equal '("7:00 pm" "9:00 pm") (times "7-9pm")))
-    (ok (equal '("7:00 pm" "9:00 pm") (times "7 to 9 pm")))
-    (ok (equal '("8:30 am" "10:00 am") (times "from 8:30 to 10")))
-    (ok (equal '("2:00 pm" "5:00 pm") (times "leaving at 2 back by 5")))
-    (ok (equal '("9:00 am" "12:00 pm") (times "out at 9 and home by noon")))
-    (ok (equal '("6:00 am" "12:00 am") (times "departing 6am, back by midnight")))
-    (ok (equal '("12:00 pm" "2:00 pm") (times "12 pm to 2 pm")))
-    (ok (equal '("9:30 am" "11:30 am") (times "9:30 a.m. until 11:30 a.m.")))
+    (expect (equal '("8:00 am" "10:00 am") (times "at 8 am to 10 am")))
+    (expect (equal '(nil "10:00 am") (times "back by 10 am")))
+    (expect (equal '("8:00 am" nil) (times "leaving at 8 am")))
+    (expect (equal '("8:00 am" nil) (times "at 8 am")))
+    (expect (equal '("8:30 am" "11:00 am") (times "leaving at 8:30 and back around 11")))
+    (expect (equal '("7:00 pm" "9:00 pm") (times "7-9pm")))
+    (expect (equal '("7:00 pm" "9:00 pm") (times "7 to 9 pm")))
+    (expect (equal '("8:30 am" "10:00 am") (times "from 8:30 to 10")))
+    (expect (equal '("2:00 pm" "5:00 pm") (times "leaving at 2 back by 5")))
+    (expect (equal '("9:00 am" "12:00 pm") (times "out at 9 and home by noon")))
+    (expect (equal '("6:00 am" "12:00 am") (times "departing 6am, back by midnight")))
+    (expect (equal '("12:00 pm" "2:00 pm") (times "12 pm to 2 pm")))
+    (expect (equal '("9:30 am" "11:30 am") (times "9:30 a.m. until 11:30 a.m.")))
     ;; the return cue may come first
-    (ok (equal '("8:00 am" "10:00 am") (times "back by 10 am, leaving at 8 am")))
+    (expect (equal '("8:00 am" "10:00 am") (times "back by 10 am, leaving at 8 am")))
     ;; a return after midnight-ish inference: return earlier than departure without meridiem
-    (ok (equal '("10:00 am" "1:00 pm") (times "leaving at 10 am and back at 1")))
+    (expect (equal '("10:00 am" "1:00 pm") (times "leaving at 10 am and back at 1")))
     ;; the start of a range shares the end's meridiem after a cue as well
-    (ok (equal '("8:00 pm" "9:00 pm") (times "from 8 to 9 pm")))
-    (ok (equal '("8:30 pm" "10:00 pm") (times "from 8:30 to 10 pm")))
-    (ok (equal '("8:00 am" "9:00 pm") (times "from 8 am to 9 pm")))
+    (expect (equal '("8:00 pm" "9:00 pm") (times "from 8 to 9 pm")))
+    (expect (equal '("8:30 pm" "10:00 pm") (times "from 8:30 to 10 pm")))
+    (expect (equal '("8:00 am" "9:00 pm") (times "from 8 am to 9 pm")))
     ;; ... unless that would have the trip end before it starts
-    (ok (equal '("11:00 am" "1:00 pm") (times "from 11 to 1 pm")))
-    (ok (equal '("11:00 am" "1:00 pm") (times "11-1pm")))
-    (ok (equal '("9:00 am" "12:00 pm") (times "9 to 12 pm")))
+    (expect (equal '("11:00 am" "1:00 pm") (times "from 11 to 1 pm")))
+    (expect (equal '("11:00 am" "1:00 pm") (times "11-1pm")))
+    (expect (equal '("9:00 am" "12:00 pm") (times "9 to 12 pm")))
     ;; "o'clock" may stand between the hour and its meridiem, or alone
-    (ok (equal '("8:00 pm" "9:00 pm") (times "from 8 to 9 o'clock p.m.")))
-    (ok (equal '("8:00 pm" "9:00 pm") (times "from 8 o'clock to 9 o'clock pm")))
-    (ok (equal '("9:00 pm" nil) (times "at nine o'clock pm")))
-    (ok (equal '("9:00 am" nil) (times "at 9 o'clock")))
-    (ok (equal '("8:00 am" "10:00 am") (times "leaving at eight o'clock and back by ten o'clock")))
-    (ok (equal '(nil nil) (times "no times at all")))))
+    (expect (equal '("8:00 pm" "9:00 pm") (times "from 8 to 9 o'clock p.m.")))
+    (expect (equal '("8:00 pm" "9:00 pm") (times "from 8 o'clock to 9 o'clock pm")))
+    (expect (equal '("9:00 pm" nil) (times "at nine o'clock pm")))
+    (expect (equal '("9:00 am" nil) (times "at 9 o'clock")))
+    (expect (equal '("8:00 am" "10:00 am") (times "leaving at eight o'clock and back by ten o'clock")))
+    (expect (equal '(nil nil) (times "no times at all")))))
 
-(deftest destination-selection
+(deftest destination-selection (:suite booking-nlp)
   (flet ((dest (text &rest keys)
            (bn:booking-request-destination (apply #'bn:parse-booking text keys))))
-    (ok (string= "haircut" (dest "for a haircut for GG at 1 pm to 2 pm")))
-    (ok (string= "SHMS" (dest "add GG to the SHMS trip on Thursday")))
-    (ok (string= "SHMS" (dest "add BW to Thursday's SHMS trip")))
-    (ok (string= "dentist" (dest "take the DGH to the dentist tomorrow for BW at 8 am to 9 am")))
-    (ok (string= "Saint Marys church"
-                 (dest "going to Saint Marys church for the ordination with MM tomorrow out at 9 and home by noon")))
-    (ok (string= "swimming" (dest "swimming tomorrow for CG 7pm-9pm")))
-    (ok (string= "House of Prayer" (dest "to the House of Prayer for MM tomorrow 9 am to 10 am")))
-    (ok (string= "seminary ordination" (dest "for BW tomorrow 9 am to 10 am for seminary ordination")))
+    (expect (string= "haircut" (dest "for a haircut for GG at 1 pm to 2 pm")))
+    (expect (string= "SHMS" (dest "add GG to the SHMS trip on Thursday")))
+    (expect (string= "SHMS" (dest "add BW to Thursday's SHMS trip")))
+    (expect (string= "dentist" (dest "take the DGH to the dentist tomorrow for BW at 8 am to 9 am")))
+    (expect (string= "Saint Marys church"
+                     (dest "going to Saint Marys church for the ordination with MM tomorrow out at 9 and home by noon")))
+    (expect (string= "swimming" (dest "swimming tomorrow for CG 7pm-9pm")))
+    (expect (string= "House of Prayer" (dest "to the House of Prayer for MM tomorrow 9 am to 10 am")))
+    (expect (string= "seminary ordination" (dest "for BW tomorrow 9 am to 10 am for seminary ordination")))
     ;; the vehicle noun is never the destination
-    (ok (string= "pool" (dest "book the van for the pool tomorrow for MM 8 am to 10 am")))
+    (expect (string= "pool" (dest "book the van for the pool tomorrow for MM 8 am to 10 am")))
     ;; nothing but request words
-    (ng (dest "no structure here"))
-    (ng (dest "book the van for MM"))
-    (ng (dest "tomorrow at 8 am to 10 am for MM"))
-    (ng (dest "hello there"))))
+    (expect (not (dest "no structure here")))
+    (expect (not (dest "book the van for MM")))
+    (expect (not (dest "tomorrow at 8 am to 10 am for MM")))
+    (expect (not (dest "hello there")))))
 
-(deftest vehicles
+(deftest vehicles (:suite booking-nlp)
   (flet ((veh (text) (bn:booking-request-vehicle (bn:parse-booking text))))
-    (ok (eq :dgh (veh "take the DGH to the pool")))
-    (ok (eq :lgh (veh "in the LGH")))
-    (ok (eq :chevy (veh "use Chevy")))
-    (ok (eq :chevy (veh "the chevrolet")))
-    (ok (eq :personal (veh "take the personal car")))
-    (ok (eq :personal (veh "my personal vehicle")))
-    (ok (eq :dgh (veh "DGH to the pool for MM")))
-    (ng (veh "the van to the pool"))
-    (ng (veh "a personal matter"))
-    (ng (veh "for the pool for MM"))))
+    (expect (eq :dgh (veh "take the DGH to the pool")))
+    (expect (eq :lgh (veh "in the LGH")))
+    (expect (eq :chevy (veh "use Chevy")))
+    (expect (eq :chevy (veh "the chevrolet")))
+    (expect (eq :personal (veh "take the personal car")))
+    (expect (eq :personal (veh "my personal vehicle")))
+    (expect (eq :dgh (veh "DGH to the pool for MM")))
+    (expect (not (veh "the van to the pool")))
+    (expect (not (veh "a personal matter")))
+    (expect (not (veh "for the pool for MM")))))
 
-(deftest passengers
+(deftest passengers (:suite booking-nlp)
   (flet ((pax (text) (bn:booking-request-passengers (bn:parse-booking text))))
-    (ok (equal '("CG" "BW") (pax "for CG and BW")))
-    (ok (equal '("MM" "DM" "CG") (pax "with MM DM and CG")))
-    (ok (equal '("MM" "DM" "CG") (pax "MM, DM & CG")))
-    (ok (equal '("CG") (pax "CG and CG")))
-    (ok (equal '("CGB") (pax "for CGB")))
-    (ok (equal '() (pax "for SHMS at 9 AM to 10 PM")))
-    (ok (equal '() (pax "the DGH and LGH")))
-    (ok (equal '() (pax "OK FYI")))
-    (ok (equal '() (pax "cg and bw")))))
+    (expect (equal '("CG" "BW") (pax "for CG and BW")))
+    (expect (equal '("MM" "DM" "CG") (pax "with MM DM and CG")))
+    (expect (equal '("MM" "DM" "CG") (pax "MM, DM & CG")))
+    (expect (equal '("CG") (pax "CG and CG")))
+    (expect (equal '("CGB") (pax "for CGB")))
+    (expect (equal '() (pax "for SHMS at 9 AM to 10 PM")))
+    (expect (equal '() (pax "the DGH and LGH")))
+    (expect (equal '() (pax "OK FYI")))
+    (expect (equal '() (pax "cg and bw")))))
 
-(deftest request-structure
+(deftest request-structure (:suite booking-nlp)
   (let ((req (bn:parse-booking "Can BW and MM take the DGH to the dentist tomorrow morning, leaving at 8:30 and back around 11?")))
-    (ok (bn:booking-request-p req))
-    (ok (nlp:doc-p (bn:booking-request-doc req)))
-    (ok (string= "tomorrow morning" (bn:booking-request-day-phrase req)))
-    (ok (bn:booking-request-day-datetime req))
-    (ok (string= "8:30" (bn:booking-request-dep-phrase req)))
-    (ok (string= "11" (bn:booking-request-ret-phrase req)))
-    (ok (equal '() (bn:booking-request-missing req)))
-    (ok (equal '(:destination :day :passengers :dep-time :ret-time :vehicle)
-               (loop for (k nil) on (bn:booking-request-understood req) by #'cddr collect k)))
-    (ok (string= "dentist" (getf (bn:booking-request-understood req) :destination))))
+    (expect (bn:booking-request-p req))
+    (expect (nlp:doc-p (bn:booking-request-doc req)))
+    (expect (string= "tomorrow morning" (bn:booking-request-day-phrase req)))
+    (expect (bn:booking-request-day-datetime req))
+    (expect (string= "8:30" (bn:booking-request-dep-phrase req)))
+    (expect (string= "11" (bn:booking-request-ret-phrase req)))
+    (expect (equal '() (bn:booking-request-missing req)))
+    (expect (equal '(:destination :day :passengers :dep-time :ret-time :vehicle)
+                   (loop for (k nil) on (bn:booking-request-understood req) by #'cddr collect k)))
+    (expect (string= "dentist" (getf (bn:booking-request-understood req) :destination))))
   (let ((req (bn:parse-booking "hello there")))
-    (ok (equal '() (bn:booking-request-understood req)))
-    (ok (equal bn:*booking-slots* (bn:booking-request-missing req)))))
+    (expect (equal '() (bn:booking-request-understood req)))
+    (expect (equal bn:*booking-slots* (bn:booking-request-missing req)))))
 
-(deftest booking-incomplete-report
+(deftest booking-incomplete-report (:suite booking-nlp)
   (let* ((c (make-condition 'bn:booking-incomplete
                             :missing '(:day :passengers)
                             :understood '(:destination "swimming" :dep-time "7:00 pm"
                                           :ret-time "9:00 pm" :vehicle :dgh)
                             :text "x"))
          (report (princ-to-string c)))
-    (ok (typep c 'error))
-    (ok (equal '(:day :passengers) (bn:booking-incomplete-missing c)))
-    (ok (string= "x" (bn:booking-incomplete-text c)))
-    (ng (bn:booking-incomplete-preamble c))
-    (ok (search "destination: swimming" report))
-    (ok (search "departure time: 7:00 pm" report))
-    (ok (search "return time: 9:00 pm" report))
-    (ok (search "vehicle: DGH" report))
-    (ok (search "the day and the passengers" report))
-    (ok (search (bn:missing-piece-hint :day) report))
-    (ok (search (bn:missing-piece-hint :passengers) report))
-    (ng (search (bn:missing-piece-hint :destination) report))
+    (expect (typep c 'error))
+    (expect (equal '(:day :passengers) (bn:booking-incomplete-missing c)))
+    (expect (string= "x" (bn:booking-incomplete-text c)))
+    (expect (not (bn:booking-incomplete-preamble c)))
+    (expect (search "destination: swimming" report))
+    (expect (search "departure time: 7:00 pm" report))
+    (expect (search "return time: 9:00 pm" report))
+    (expect (search "vehicle: DGH" report))
+    (expect (search "the day and the passengers" report))
+    (expect (search (bn:missing-piece-hint :day) report))
+    (expect (search (bn:missing-piece-hint :passengers) report))
+    (expect (not (search (bn:missing-piece-hint :destination) report)))
     ;; it says plainly that nothing was written, and that the retry is a
     ;; whole new /book, not just the missing words
-    (ok (= 0 (search "Nothing is booked yet — I still need the day and the passengers." report)))
-    (ok (search "Please re-send the whole `/book` request with the day and the passengers added."
-                report)))
+    (expect (= 0 (search "Nothing is booked yet — I still need the day and the passengers." report)))
+    (expect (search "Please re-send the whole `/book` request with the day and the passengers added."
+                    report)))
   ;; preamble first, three missing pieces, nothing understood
   (let ((report (princ-to-string
                  (make-condition 'bn:booking-incomplete
                                  :missing '(:destination :dep-time :ret-time)
                                  :preamble "Context line."))))
-    (ok (= 0 (search "Context line." report)))
-    (ok (search "the destination, the departure time and the return time" report))
-    (ng (search "What I understood" report)))
+    (expect (= 0 (search "Context line." report)))
+    (expect (search "the destination, the departure time and the return time" report))
+    (expect (not (search "What I understood" report))))
   ;; a single missing piece reads naturally
   (let ((report (princ-to-string
                  (make-condition 'bn:booking-incomplete :missing '(:ret-time)))))
-    (ok (search "I still need the return time." report)))
+    (expect (search "I still need the return time." report)))
   (dolist (slot bn:*booking-slots*)
-    (ok (bn:missing-piece-hint slot) (format nil "hint for ~a" slot)))
-  (ng (bn:missing-piece-hint :vehicle))
-  (ok (string= "departure time" (bn:slot-label :dep-time)))
-  (ok (string= "vehicle" (bn:slot-label :vehicle)))
-  (ok (string= "bogus" (bn:slot-label :bogus))))
+    (expect (bn:missing-piece-hint slot) (format nil "hint for ~a" slot)))
+  (expect (not (bn:missing-piece-hint :vehicle)))
+  (expect (string= "departure time" (bn:slot-label :dep-time)))
+  (expect (string= "vehicle" (bn:slot-label :vehicle)))
+  (expect (string= "bogus" (bn:slot-label :bogus))))
 
-(deftest formatting-helpers
-  (ok (string= "12:00 am" (bn:format-time-12h 0 0)))
-  (ok (string= "12:00 pm" (bn:format-time-12h 12 0)))
-  (ok (string= "7:00 pm"  (bn:format-time-12h 19 0)))
-  (ok (string= "11:30 am" (bn:format-time-12h 11 30)))
-  (ok (string= "1:05 pm"  (bn:format-time-12h 13 5)))
-  (ok (string= "Monday April 20" (bn:format-booking-day (bn:parse-day "April 20 2026"))))
-  (ok (string= "Thursday January 1" (bn:format-booking-day (bn:parse-day "January 1 2026"))))
-  (ok (= 12 (length bn:*month-names*)))
-  (ok (string= "September" (nth 8 bn:*month-names*))))
+(deftest formatting-helpers (:suite booking-nlp)
+  (expect (string= "12:00 am" (bn:format-time-12h 0 0)))
+  (expect (string= "12:00 pm" (bn:format-time-12h 12 0)))
+  (expect (string= "7:00 pm"  (bn:format-time-12h 19 0)))
+  (expect (string= "11:30 am" (bn:format-time-12h 11 30)))
+  (expect (string= "1:05 pm"  (bn:format-time-12h 13 5)))
+  (expect (string= "Monday April 20" (bn:format-booking-day (bn:parse-day "April 20 2026"))))
+  (expect (string= "Thursday January 1" (bn:format-booking-day (bn:parse-day "January 1 2026"))))
+  (expect (= 12 (length bn:*month-names*)))
+  (expect (string= "September" (nth 8 bn:*month-names*))))
 
 ;;; --- First-person resolution -------------------------------------------
 ;;;
@@ -717,13 +724,13 @@ new parser's terms (no articles in destinations, no default day).")
 ;;; These tests pin the rewrite itself; the identity lookup that supplies the
 ;;; initials is tested in SLACK-BOT-TESTS.
 
-(deftest self-reference-detection
+(deftest self-reference-detection (:suite booking-nlp)
   ;; Every word and contraction *SELF-WORDS* / *SELF-CONTRACTIONS* cover.
   (dolist (text '("book me a van" "my ride to SHMS" "can I get a van"
                   "just myself thursday" "I'd like a van" "I'm going to SHMS"
                   "I'll take the DGH" "I've got a dentist appointment"
                   "BOOK ME A VAN" "Me and CG to the pool"))
-    (ok (bn:self-reference-p text) (format nil "~s refers to its sender" text)))
+    (expect (bn:self-reference-p text) (format nil "~s refers to its sender" text)))
   ;; A word that merely contains one must not count, nor must other people's
   ;; initials -- "MM" and "DM" both live inside the sender word "DMM".
   (dolist (text '("meet CG at home before the SHMS trip"
@@ -732,12 +739,12 @@ new parser's terms (no articles in destinations, no default day).")
                   "the Chevy is in the shop"
                   "" "   ")
            )
-    (ng (bn:self-reference-p text) (format nil "~s refers to nobody" text)))
-  (ng (bn:self-reference-p nil)))
+    (expect (not (bn:self-reference-p text)) (format nil "~s refers to nobody" text)))
+  (expect (not (bn:self-reference-p nil))))
 
-(deftest resolve-self-reference-rewrites
+(deftest resolve-self-reference-rewrites (:suite booking-nlp)
   (macrolet ((rewrites (input expected)
-               `(ok (string= ,expected (bn:resolve-self-reference ,input "DMM")))))
+               `(expect (string= ,expected (bn:resolve-self-reference ,input "DMM")))))
     ;; Bare words.
     (rewrites "book me a van to the dentist tomorrow 9 to 11"
               "book DMM a van to the dentist tomorrow 9 to 11")
@@ -767,13 +774,13 @@ new parser's terms (no articles in destinations, no default day).")
     (rewrites "book a van for CG and MM to the pool"
               "book a van for CG and MM to the pool"))
   ;; Non-strings pass through rather than signalling.
-  (ok (eq nil (bn:resolve-self-reference nil "DMM")))
-  (ok (string= "book me a van" (bn:resolve-self-reference "book me a van" nil))))
+  (expect (eq nil (bn:resolve-self-reference nil "DMM")))
+  (expect (string= "book me a van" (bn:resolve-self-reference "book me a van" nil))))
 
 ;; The whole point of rewriting before parsing: PARSE-BOOKING must read the
 ;; result as a complete booking for the sender.  Three-letter initials are used
 ;; throughout because DMM and FBM are the cases this was built for.
-(deftest resolved-self-reference-parses
+(deftest resolved-self-reference-parses (:suite booking-nlp)
   (dolist (case '(("book me a van to the dentist tomorrow 9 to 11" "DMM" ("DMM") "dentist")
                   ("I'd like a van for the pool tomorrow 8 to 10 am" "DMM" ("DMM") "pool")
                   ("can I get a van to the pool tomorrow 8 to 10 am" "FBM" ("FBM") "pool")
@@ -782,21 +789,21 @@ new parser's terms (no articles in destinations, no default day).")
                    "DMM" ("CG" "DMM") "pool")))
     (destructuring-bind (text initial expected-pax expected-dest) case
       (let ((req (bn:parse-booking (bn:resolve-self-reference text initial))))
-        (ok (equal expected-pax (bn:booking-request-passengers req)) (format nil "~s resolves to ~a" text expected-pax))
-        (ok (string= expected-dest (bn:booking-request-destination req)))
-        (ng (bn:booking-request-missing req) (format nil "~s is complete once resolved" text))))))
+        (expect (equal expected-pax (bn:booking-request-passengers req)) (format nil "~s resolves to ~a" text expected-pax))
+        (expect (string= expected-dest (bn:booking-request-destination req)))
+        (expect (not (bn:booking-request-missing req)) (format nil "~s is complete once resolved" text))))))
 
 ;; An unresolved ME or MY -- the sender could not be identified -- must not
 ;; become a passenger of that name, or the sheet gains a person who does not
 ;; exist.
-(deftest me-is-never-a-passenger
+(deftest me-is-never-a-passenger (:suite booking-nlp)
   (let ((req (bn:parse-booking "BOOK ME A VAN TO THE POOL TOMORROW 8 TO 10 AM")))
-    (ng (bn:booking-request-passengers req))
-    (ok (member :passengers (bn:booking-request-missing req))))
+    (expect (not (bn:booking-request-passengers req)))
+    (expect (member :passengers (bn:booking-request-missing req))))
   (let ((req (bn:parse-booking "MY RIDE TO SHMS TOMORROW 8 TO 10 AM")))
-    (ng (bn:booking-request-passengers req))))
+    (expect (not (bn:booking-request-passengers req)))))
 
-(deftest revise-booking
+(deftest revise-booking (:suite booking-nlp)
   ;; The answer `edit ...` to a booking's confirmation: each piece it names
   ;; replaces the request's, and the rest stand.
   (let ((base (bn:parse-booking "BW and MM to the pool on April 9 7-9pm")))
@@ -810,34 +817,57 @@ new parser's terms (no articles in destinations, no default day).")
                    (bn:booking-request-ret-time req)
                    (bn:booking-request-vehicle req))))
       (multiple-value-bind (req changed) (revise "8 to 10pm")
-        (ok (equal '(:dep-time :ret-time) changed))
-        (ok (equal '("pool" ("BW" "MM") "8:00 pm" "10:00 pm" nil) (fields req))))
+        (expect (equal '(:dep-time :ret-time) changed))
+        (expect (equal '("pool" ("BW" "MM") "8:00 pm" "10:00 pm" nil) (fields req))))
       ;; a lone time is read against the one it pairs with
-      (ok (equal '("7:00 pm" "10:00 pm") (subseq (fields (revise "back at 10")) 2 4)))
-      (ok (equal '("8:00 pm" "9:00 pm") (subseq (fields (revise "leaving at 8")) 2 4)))
+      (expect (equal '("7:00 pm" "10:00 pm") (subseq (fields (revise "back at 10")) 2 4)))
+      (expect (equal '("8:00 pm" "9:00 pm") (subseq (fields (revise "leaving at 8")) 2 4)))
       ;; ...but an am or pm the edit says is kept
-      (ok (equal '("7:00 pm" "10:00 am") (subseq (fields (revise "back at 10 am")) 2 4)))
-      (ok (eq :lgh (bn:booking-request-vehicle (revise "take the LGH"))))
-      (ok (string= (month-day-string "April 10")
-                   (string-downcase (bn:booking-request-day (revise "April 10")))))
+      (expect (equal '("7:00 pm" "10:00 am") (subseq (fields (revise "back at 10 am")) 2 4)))
+      (expect (eq :lgh (bn:booking-request-vehicle (revise "take the LGH"))))
+      (expect (string= (month-day-string "April 10")
+                       (string-downcase (bn:booking-request-day (revise "April 10")))))
       (multiple-value-bind (req changed) (revise "in 4 days")
-        (ok (equal '(:day) changed))
-        (ok (string= (day-string "in 4 days") (string-downcase (bn:booking-request-day req)))))
+        (expect (equal '(:day) changed))
+        (expect (string= (day-string "in 4 days") (string-downcase (bn:booking-request-day req)))))
       ;; passengers named replace the list; "add" puts them on it
-      (ok (equal '("GG") (bn:booking-request-passengers (revise "for gg"))))
-      (ok (equal '("BW" "MM" "GG") (bn:booking-request-passengers (revise "add GG"))))
-      (ok (equal '("BW" "MM" "GG") (bn:booking-request-passengers (revise "add GG and BW"))))
+      (expect (equal '("GG") (bn:booking-request-passengers (revise "for gg"))))
+      (expect (equal '("BW" "MM" "GG") (bn:booking-request-passengers (revise "add GG"))))
+      (expect (equal '("BW" "MM" "GG") (bn:booking-request-passengers (revise "add GG and BW"))))
       ;; a destination needs a cue: leftover words are not one
-      (ok (string= "dentist" (bn:booking-request-destination (revise "to the dentist"))))
-      (ok (string= "SHMS" (bn:booking-request-destination (revise "the SHMS trip"))))
+      (expect (string= "dentist" (bn:booking-request-destination (revise "to the dentist"))))
+      (expect (string= "SHMS" (bn:booking-request-destination (revise "the SHMS trip"))))
       (multiple-value-bind (req changed) (revise "back by 11 instead")
-        (ok (equal '(:ret-time) changed))
-        (ok (string= "pool" (bn:booking-request-destination req))))
+        (expect (equal '(:ret-time) changed))
+        (expect (string= "pool" (bn:booking-request-destination req))))
       ;; an edit that names nothing changes nothing
       (dolist (text '("" "please" "change it"))
         (multiple-value-bind (req changed) (revise text)
-          (ng changed text)
-          (ok (eq base req) text)))
+          (expect (not changed) text)
+          (expect (eq base req) text)))
       ;; the request it was given is left alone
-      (ok (equal '("pool" ("BW" "MM") "7:00 pm" "9:00 pm" nil) (fields base)))
-      (ok (null (bn:booking-request-missing (revise "take the LGH")))))))
+      (expect (equal '("pool" ("BW" "MM") "7:00 pm" "9:00 pm" nil) (fields base)))
+      (expect (null (bn:booking-request-missing (revise "take the LGH")))))))
+
+;;; --- Properties ---
+
+(defun year-month-day (timestamp)
+  (and timestamp
+       (list (local-time:timestamp-year timestamp)
+             (local-time:timestamp-month timestamp)
+             (local-time:timestamp-day timestamp))))
+
+(deftest days-read-back-as-written
+    (:suite booking-nlp :trials 3000 :evidence (:max-failure-rate 1/1000)
+     :claim "a day of this year, written as the bot writes it, with its year or without, is read back as that day")
+  (with-factors ((now (integers 3976214400 4133980800)) ; a moment of 2026 to 2030
+                 (day-of-year (integers 0 364))
+                 (with-year (booleans)))
+    (let* ((bn:*now* (local-time:universal-to-timestamp now))
+           (day (local-time:timestamp+ (bn::make-date (local-time:timestamp-year (bn:today)) 1 1)
+                                       day-of-year :day))
+           (text (if with-year
+                     (format nil "~A ~D" (bn:format-booking-day day) (local-time:timestamp-year day))
+                     (bn:format-booking-day day))))
+      (expect-equal (year-month-day day) (year-month-day (bn:parse-day text))
+                    :description text))))

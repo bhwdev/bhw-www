@@ -43,7 +43,7 @@ Bible reader and a Slack bot that books vans, served by one process."
 (asdf:defsystem "bhw/tests"
   :class :package-inferred-system
   :pathname "src/tests"
-  :depends-on ("rove"
+  :depends-on ("cl-falsify"
                ;; CLOG's parts the application does not load, so that the
                ;; build compiles them.
                "clog/media"
@@ -60,18 +60,18 @@ Bible reader and a Slack bot that books vans, served by one process."
                "bhw/tests/slack-bot/van-booking"
                "bhw/tests/slack-bot/bot"
                "bhw/tests/fuzz")
-  ;; Run the suite of each test package above by name: ROVE:RUN finds a
-  ;; system's suites through the fasls it loaded, which it cannot map back to
-  ;; their packages under Guix's output translations, and so runs none in the
-  ;; guix.scm build.  And unlike ROVE:RUN, fail the operation when a test
-  ;; fails, so that the build stops there.
+  ;; Run, as one run, the suite of each test package above, which is named
+  ;; after the package's last component (BHW/TESTS/SLACK-BOT/NLP::NLP).
+  ;; TEST-SYSTEM signals THRESHOLDS-EXCEEDED, failing the operation and so the
+  ;; build, when a test ends falsified, flaky or inconclusive (or leaves the
+  ;; run); skipped tests are allowed.  The seed is fixed, so that every build
+  ;; draws the same trials: CL-FALSIFY:RUN without one draws others.
   :perform (asdf:test-op (op c)
-                         (let ((failed
-                                 (loop :for name :in (asdf:system-depends-on c)
-                                       :when (and (uiop:string-prefix-p "bhw/tests/" name)
-                                                  (not (uiop:symbol-call
-                                                        :rove :run-suite
-                                                        (intern (string-upcase name) :keyword))))
-                                         :collect name)))
-                           (when failed
-                             (error "Failed tests: ~{~A~^, ~}" failed)))))
+                         (uiop:symbol-call
+                          :cl-falsify :test-system
+                          (loop :for name :in (asdf:system-depends-on c)
+                                :when (uiop:string-prefix-p "bhw/tests/" name)
+                                  :collect (format nil "~:@(~A::~A~)" name
+                                                   (subseq name (1+ (position #\/ name
+                                                                              :from-end t)))))
+                          :seed 20261210)))

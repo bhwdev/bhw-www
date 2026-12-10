@@ -1,7 +1,8 @@
 (uiop:define-package #:bhw/tests/bible
   (:use #:common-lisp)
   (:import-from #:cl-ppcre)
-  (:import-from #:rove #:deftest #:ok #:signals #:skip #:setup #:teardown)
+  (:import-from #:cl-falsify #:defsuite #:deffixture #:deftest #:defexperiment #:expect
+                #:expect-equal #:expect-signals #:skip-trial)
   (:local-nicknames (#:bible-db #:bhw/bible/database)
                     (#:bible #:bhw/bible/text)
                     (#:reader #:bhw/bible/reader))
@@ -12,33 +13,47 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 
 (in-package #:bhw/tests/bible)
 
-(setup
+(defun open-bible ()
   (bible-db:open-database)
   (bible:open-search-index))
 
-(teardown
+(defun close-bible ()
   (bible:close-search-index)
   (bible-db:close-database))
 
+;; Each test runs with the bible store and its search index open, when this
+;; machine has them: opened for it, unless an experiment's hooks opened them
+;; for all its trials (OPEN-BIBLE), as opening them takes a second or two.
+(deffixture bible-store (run)
+  (if bible-db:*database*
+      (funcall run)
+      (progn
+        (open-bible)
+        (unwind-protect (funcall run)
+          (close-bible)))))
+
+(defsuite bible :fixtures (bible-store))
+
 (defmacro deftest-with-bible (name &body body)
   "A DEFTEST of BODY that is skipped on a machine without the bible store."
-  `(deftest ,name
+  `(deftest ,name (:suite bible)
      (if bible-db:*database*
          (progn ,@body)
-         (skip "No bible store on this machine."))))
+         ;; No bible store on this machine.
+         (skip-trial))))
 
 ;; Check that Bible data retrieval for pages finishes without error.
 (deftest-with-bible generate-data-finish
-  (ok (progn
-        (bible:get-bible-text (bible:get-bible-uid 1 1 1))
-        (bible:get-bible-text (bible:get-bible-uid 73 22 21))
-        (bible:search-bible "water")
-        t)))
+  (expect (progn
+            (bible:get-bible-text (bible:get-bible-uid 1 1 1))
+            (bible:get-bible-text (bible:get-bible-uid 73 22 21))
+            (bible:search-bible "water")
+            t)))
 
 ;; Check `*reference-regex*' still works with the version of
 ;; CL-PPCRE in use.
 (deftest-with-bible regex-validity
-  (ok (string-equal "1 Esdras 5:1" (car (cl-ppcre:all-matches-as-strings bible:*reference-regex* (bible:get-footnotes-text (bible:get-bible-uid (bible:bible-book-convert-dwim "Zechariah") 1 1)))))))
+  (expect (string-equal "1 Esdras 5:1" (car (cl-ppcre:all-matches-as-strings bible:*reference-regex* (bible:get-footnotes-text (bible:get-bible-uid (bible:bible-book-convert-dwim "Zechariah") 1 1)))))))
 
 ;;; =====================================================================
 ;;; bible-book-convert-dwim
@@ -46,36 +61,43 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 
 ;; Convert book name strings to their integer identifiers.
 (deftest-with-bible bible-book-convert-dwim-string-to-number
-  (ok (= 1  (bible:bible-book-convert-dwim "Genesis")))
-  (ok (= 47 (bible:bible-book-convert-dwim "Matthew")))
-  (ok (= 73 (bible:bible-book-convert-dwim "Apocalypse")))
+  (expect (= 1  (bible:bible-book-convert-dwim "Genesis")))
+  (expect (= 47 (bible:bible-book-convert-dwim "Matthew")))
+  (expect (= 73 (bible:bible-book-convert-dwim "Apocalypse")))
   ;; Case insensitivity
-  (ok (= 1  (bible:bible-book-convert-dwim "genesis")))
-  (ok (= 47 (bible:bible-book-convert-dwim "MATTHEW")))
+  (expect (= 1  (bible:bible-book-convert-dwim "genesis")))
+  (expect (= 47 (bible:bible-book-convert-dwim "MATTHEW")))
   ;; Aliases map to the same number
-  (ok (= 6  (bible:bible-book-convert-dwim "Joshua")))
-  (ok (= 6  (bible:bible-book-convert-dwim "Josue")))
-  (ok (= 9  (bible:bible-book-convert-dwim "I Samuel")))
-  (ok (= 9  (bible:bible-book-convert-dwim "1 Kings"))))
+  (expect (= 6  (bible:bible-book-convert-dwim "Joshua")))
+  (expect (= 6  (bible:bible-book-convert-dwim "Josue")))
+  (expect (= 9  (bible:bible-book-convert-dwim "I Samuel")))
+  (expect (= 9  (bible:bible-book-convert-dwim "1 Kings"))))
 
 ;; Convert integer book IDs back to name strings.
 (deftest-with-bible bible-book-convert-dwim-number-to-string
-  (ok (string= "Genesis" (bible:bible-book-convert-dwim 1)))
-  (ok (string= "Matthew" (bible:bible-book-convert-dwim 47)))
-  (ok (stringp (bible:bible-book-convert-dwim 73))))
+  (expect (string= "Genesis" (bible:bible-book-convert-dwim 1)))
+  (expect (string= "Matthew" (bible:bible-book-convert-dwim 47)))
+  (expect (stringp (bible:bible-book-convert-dwim 73))))
 
 ;; Invalid inputs return NIL rather than signaling.
 (deftest-with-bible bible-book-convert-dwim-invalid-input
-  (ok (eql nil (bible:bible-book-convert-dwim "NotABook")))
-  (ok (eql nil (bible:bible-book-convert-dwim 999)))
-  (ok (eql nil (bible:bible-book-convert-dwim 0))))
+  (expect (eql nil (bible:bible-book-convert-dwim "NotABook")))
+  (expect (eql nil (bible:bible-book-convert-dwim 999)))
+  (expect (eql nil (bible:bible-book-convert-dwim 0))))
 
 ;; String to number to string roundtrip preserves canonical name.
-(deftest-with-bible bible-book-convert-dwim-roundtrip
-  (ok (string= "Genesis"
-               (bible:bible-book-convert-dwim (bible:bible-book-convert-dwim "Genesis"))))
-  (ok (string= "Matthew"
-               (bible:bible-book-convert-dwim (bible:bible-book-convert-dwim "Matthew")))))
+(defexperiment every-book-both-ways
+    (:suite bible
+     :factors ((book from 1 to 73))
+     :before-experiment #'open-bible :after-experiment #'close-bible
+     :claim "every book's number gives its name, which gives the number back, and its first verse has a text")
+  (if bible-db:*database*
+      (let ((name (bible:bible-book-convert-dwim book)))
+        (expect (stringp name))
+        (expect-equal book (bible:bible-book-convert-dwim name))
+        (expect (stringp (bible:get-bible-text (bible:get-bible-uid book 1 1)))))
+      ;; No bible store on this machine.
+      (skip-trial)))
 
 ;;; =====================================================================
 ;;; get-bible-uid
@@ -84,15 +106,15 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 ;; Known book/chapter/verse triples return expected UIDs.
 (deftest-with-bible get-bible-uid-known-values
   ;; Genesis 1:1
-  (ok (= 10 (bible:get-bible-uid 1 1 1)))
+  (expect (= 10 (bible:get-bible-uid 1 1 1)))
   ;; Last verse: Revelation 22:21
-  (ok (= 37197 (bible:get-bible-uid 73 22 21))))
+  (expect (= 37197 (bible:get-bible-uid 73 22 21))))
 
 ;; Out-of-range book/chapter/verse returns NIL.
 (deftest-with-bible get-bible-uid-invalid-returns-nil
-  (ok (eql nil (bible:get-bible-uid 12983 29394 2938498)))
-  (ok (eql nil (bible:get-bible-uid 999 1 1)))
-  (ok (eql nil (bible:get-bible-uid 1 999 999))))
+  (expect (eql nil (bible:get-bible-uid 12983 29394 2938498)))
+  (expect (eql nil (bible:get-bible-uid 999 1 1)))
+  (expect (eql nil (bible:get-bible-uid 1 999 999))))
 
 ;;; =====================================================================
 ;;; valid-bible-uid-p
@@ -101,15 +123,15 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 ;; Validate UID existence and type checking.
 (deftest-with-bible valid-bible-uid-p-behavior
   ;; Known valid UIDs
-  (ok (bible:valid-bible-uid-p (bible:get-bible-uid 1 1 1)))
-  (ok (bible:valid-bible-uid-p 8))
-  (ok (bible:valid-bible-uid-p 37198))
+  (expect (bible:valid-bible-uid-p (bible:get-bible-uid 1 1 1)))
+  (expect (bible:valid-bible-uid-p 8))
+  (expect (bible:valid-bible-uid-p 37198))
   ;; Out of range
-  (ok (eql nil (bible:valid-bible-uid-p 99999)))
-  (ok (eql nil (bible:valid-bible-uid-p -1)))
+  (expect (eql nil (bible:valid-bible-uid-p 99999)))
+  (expect (eql nil (bible:valid-bible-uid-p -1)))
   ;; Type error for non-integer
-  (ok (signals (bible:valid-bible-uid-p "hello") 'type-error))
-  (ok (signals (bible:valid-bible-uid-p 3.14) 'type-error)))
+  (expect-signals type-error (bible:valid-bible-uid-p "hello"))
+  (expect-signals type-error (bible:valid-bible-uid-p 3.14)))
 
 ;;; =====================================================================
 ;;; Data retrieval consistency
@@ -117,42 +139,42 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 
 ;; get-heading-text returns correctly formatted heading strings.
 (deftest-with-bible get-heading-text-format
-  (ok (string= "Genesis 1:1" (bible:get-heading-text (bible:get-bible-uid 1 1 1))))
+  (expect (string= "Genesis 1:1" (bible:get-heading-text (bible:get-bible-uid 1 1 1))))
   (let ((uid (bible:get-bible-uid 73 22 21)))
-    (ok (search "22:21" (bible:get-heading-text uid)))))
+    (expect (search "22:21" (bible:get-heading-text uid)))))
 
 ;; get-bible-text returns non-empty strings for valid UIDs.
 (deftest-with-bible get-bible-text-returns-string
   (let ((text (bible:get-bible-text (bible:get-bible-uid 1 1 1))))
-    (ok (stringp text))
-    (ok (> (length text) 0))
+    (expect (stringp text))
+    (expect (> (length text) 0))
     ;; Genesis 1:1 should contain "beginning"
-    (ok (search "beginning" (string-downcase text)))))
+    (expect (search "beginning" (string-downcase text)))))
 
 ;; Footnotes and cross-references return strings with links.
 (deftest-with-bible footnotes-and-cross-references
   ;; Leviticus 2:3 has footnotes referencing Leviticus 6:20
   (let ((uid (bible:get-bible-uid (bible:bible-book-convert-dwim "Leviticus") 2 3)))
-    (ok (stringp (bible:get-footnotes-text uid)))
-    (ok (search "Leviticus 6:20" (bible:get-footnotes-text uid)))
+    (expect (stringp (bible:get-footnotes-text uid)))
+    (expect (search "Leviticus 6:20" (bible:get-footnotes-text uid)))
     ;; with-links version contains anchor tags
-    (ok (search "<a href=" (bible:get-footnotes-text-with-links uid)))
-    (ok (search "/bible/3-6-20" (bible:get-footnotes-text-with-links uid)))
+    (expect (search "<a href=" (bible:get-footnotes-text-with-links uid)))
+    (expect (search "/bible/3-6-20" (bible:get-footnotes-text-with-links uid)))
     ;; Cross references
-    (ok (stringp (bible:get-cross-references-text uid)))
-    (ok (search "<a href=" (bible:get-cross-references-text-with-links uid)))))
+    (expect (stringp (bible:get-cross-references-text uid)))
+    (expect (search "<a href=" (bible:get-cross-references-text-with-links uid)))))
 
 ;; make-bible-chapter-url-list returns chapter navigation links.
 (deftest-with-bible make-bible-chapter-url-list-returns-list
   (let ((result (bible:make-bible-chapter-url-list
                  (list (bible:get-bible-uid 1 1 1)
                        (bible:get-bible-uid 1 3 24)))))
-    (ok (listp result))
-    (ok (> (length result) 0))
+    (expect (listp result))
+    (expect (> (length result) 0))
     ;; Each element is (url-string . label-string)
-    (ok (consp (first result)))
-    (ok (search "/bible/" (car (first result))))
-    (ok (stringp (cdr (first result))))))
+    (expect (consp (first result)))
+    (expect (search "/bible/" (car (first result))))
+    (expect (stringp (cdr (first result))))))
 
 ;;; =====================================================================
 ;;; Search
@@ -161,30 +183,30 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 ;; search-bible returns scored results for common terms.
 (deftest-with-bible search-bible-returns-results
   (let ((results (bible:search-bible "water")))
-    (ok (listp results))
-    (ok (> (length results) 0))
+    (expect (listp results))
+    (expect (> (length results) 0))
     ;; Each result is (uid . score)
-    (ok (integerp (caar results)))
-    (ok (numberp (cdar results))))
+    (expect (integerp (caar results)))
+    (expect (numberp (cdar results))))
   ;; Nonsense query returns a list (possibly empty)
-  (ok (listp (bible:search-bible "xyzzyplugh99999"))))
+  (expect (listp (bible:search-bible "xyzzyplugh99999"))))
 
 ;;; =====================================================================
 ;;; resolve-bible-path
 
 ;; A reference from the URL is parsed as a string, not interned: a symbol for
 ;; every distinct path requested would never be freed.  Needs no store.
-(deftest verse-reference-not-interned
+(deftest verse-reference-not-interned (:suite bible)
   (ignore-errors (reader::parse-verse-arg "nosuchbook-1-1"))
-  (ok (null (find-symbol "NOSUCHBOOK-1-1" :bhw/bible/reader))))
+  (expect (null (find-symbol "NOSUCHBOOK-1-1" :bhw/bible/reader))))
 ;;; =====================================================================
 
 ;; Symbolic single-verse path resolves to a one-element UID list.
 (deftest-with-bible resolve-bible-path-symbolic-single-verse
   (let ((result (reader::resolve-bible-path "/bible/matthew-1-2")))
-    (ok (listp result))
-    (ok (= 1 (length result)))
-    (ok (= (bible:get-bible-uid 47 1 2) (first result)))))
+    (expect (listp result))
+    (expect (= 1 (length result)))
+    (expect (= (bible:get-bible-uid 47 1 2) (first result)))))
 
 ;; Symbolic range path resolves to a contiguous UID list.
 (deftest-with-bible resolve-bible-path-symbolic-range
@@ -192,7 +214,7 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
                   "/bible/genesis-1-1/genesis-1-3"))
          (start  (bible:get-bible-uid 1 1 1))
          (end    (bible:get-bible-uid 1 1 3)))
-    (ok (listp result))
-    (ok (= (1+ (- end start)) (length result)))
-    (ok (= start (first result)))
-    (ok (= end (car (last result))))))
+    (expect (listp result))
+    (expect (= (1+ (- end start)) (length result)))
+    (expect (= start (first result)))
+    (expect (= end (car (last result))))))

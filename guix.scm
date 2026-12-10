@@ -2,7 +2,8 @@
 ;;; SPDX-License-Identifier: AGPL-3.0-or-later
 
 ;;; Guix package of bhw-www, and of the dependencies Guix lacks (graph-db,
-;;; pure-tls, cl-cancel, precise-time).  This file evaluates to the package:
+;;; pure-tls, cl-cancel, precise-time, cl-falsify).  This file evaluates to
+;;; the package:
 ;;;
 ;;;   guix build -f guix.scm       compiles, tests, and saves bin/bhw-www
 ;;;   guix shell -D -f guix.scm    development environment: SBCL and the inputs
@@ -20,7 +21,6 @@
              (guix build-system gnu)
              ((guix licenses) #:prefix license:)
              (gnu packages lisp)
-             (gnu packages lisp-check)
              (gnu packages lisp-xyz)
              (gnu packages base)
              (gnu packages perl))
@@ -34,7 +34,7 @@
 (define-public sbcl-graph-db
   (package
     (name "sbcl-graph-db")
-    (version "5.1.0")
+    (version "5.3.0")
     (source
      (origin
        (method git-fetch)
@@ -43,7 +43,7 @@
              (commit (string-append "v" version))))
        (file-name (git-file-name "cl-graph-db" version))
        (sha256
-        (base32 "0dhdnjl1ksdhn097kimp8jjhxhnglqrvr2yggm22hiys2n3ckmgi"))))
+        (base32 "02dan25b0wz8vi1pxbhzs8z9y8f74yisx8qmhlc8l8331206p7qd"))))
     (build-system asdf-build-system/sbcl)
     (arguments
      ;; The engine and its replication transport only.  The full
@@ -72,7 +72,44 @@
      "VivaceGraph is an ACID-compliant object graph database written in
 Common Lisp, with user-defined indexes, map-reduce views, replication and a
 Prolog-like query language.")
-    (license license:expat)))
+    ;; MIT's terms with X11's clause against using the holder's name in
+    ;; advertising, since 5.3.0.
+    (license license:x11)))
+
+(define-public sbcl-cl-falsify
+  ;; After 0.1.0: its own tests fixed on LispWorks.
+  (let ((commit "ec69a4c8f7a0573b2d18b3c436ffdac62e29bd77")
+        (revision "0"))
+    (package
+      (name "sbcl-cl-falsify")
+      (version (git-version "0.1.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/thephoeron/cl-falsify")
+               (commit commit)))
+         (file-name (git-file-name "cl-falsify" version))
+         (sha256
+          (base32 "0gjfs41g9axm9r4qad8cl28q7zl5x28bs4v70z378bag8ci6l51s"))))
+      (build-system asdf-build-system/sbcl)
+      (arguments
+       ;; Its test system checks every exported symbol against docs/, which
+       ;; the check phase finds beside the .asd in the source.
+       (list #:asd-systems ''("cl-falsify")))
+      (inputs
+       (list sbcl-alexandria
+             sbcl-closer-mop))
+      (home-page "https://github.com/thephoeron/cl-falsify")
+      (synopsis "Test framework of claims, seeded trials and evidence")
+      (description
+       "cl-falsify is a Common Lisp test framework that treats each test as
+an experiment: a test states a claim, each seeded trial tries to falsify it,
+and its verdict (falsified, flaky, inconclusive or corroborated) comes from
+the trials' evidence and a replay of a failing trial from its seed.  It adds
+experiments with factors, delta debugging, fault localisation and a
+diagnosis log after Zeller's Scientific Debugging.")
+      (license license:expat))))
 
 (define-public sbcl-precise-time
   (let ((commit "93ea6aea74aa2ea8860e8581e67997636320e841")
@@ -413,7 +450,7 @@ do.")
                 #:dependencies '("bhw")
                 #:entry-program '((bhw/main:application-toplevel))))))))
      (native-inputs
-      (list sbcl-rove))
+      (list sbcl-cl-falsify))
      (inputs
       ;; With those of the fork of CLOG in clog/ (clog.asd): cl-base64,
       ;; closer-mop, hunchentoot, trivial-gray-streams.  Drakma costs

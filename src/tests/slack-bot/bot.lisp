@@ -3,7 +3,7 @@
 
 (uiop:define-package #:bhw/tests/slack-bot/bot
   (:use #:common-lisp)
-  (:import-from #:rove #:deftest #:ok #:ng #:fail #:signals)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-signals)
   (:local-nicknames (#:sb #:bhw/slack-bot/bot)
                     (#:db #:bhw/slack-bot/database)
                     (#:vb #:bhw/slack-bot/van-booking)
@@ -30,86 +30,88 @@ WITH-MOCKED-FUNCTIONS."))
 
 (in-package #:bhw/tests/slack-bot/bot)
 
+(defsuite bot)
+
 ;;; --- Pure helpers ---
 
-(deftest decode-form-body
+(deftest decode-form-body (:suite bot)
   (let ((ht (sb::decode-form-body
              "command=%2Fsubscribe&text=BW&user_id=U999&channel_id=C1")))
-    (ok (string= "/subscribe" (gethash "command" ht)))
-    (ok (string= "BW"         (gethash "text" ht)))
-    (ok (string= "U999"       (gethash "user_id" ht)))
-    (ok (string= "C1"         (gethash "channel_id" ht))))
+    (expect (string= "/subscribe" (gethash "command" ht)))
+    (expect (string= "BW"         (gethash "text" ht)))
+    (expect (string= "U999"       (gethash "user_id" ht)))
+    (expect (string= "C1"         (gethash "channel_id" ht))))
   ;; URL-encoded spaces and plus signs
   (let ((ht (sb::decode-form-body "text=book+a+van+for+swim")))
-    (ok (string= "book a van for swim" (gethash "text" ht))))
+    (expect (string= "book a van for swim" (gethash "text" ht))))
   ;; UTF-8, an encoded plus sign, a field without =
   (let ((ht (sb::decode-form-body "text=Mar%C3%ADn+1%2B1&flag")))
-    (ok (string= "Marín 1+1" (gethash "text" ht)))
-    (ok (equal '(nil t) (multiple-value-list (gethash "flag" ht)))))
+    (expect (string= "Marín 1+1" (gethash "text" ht)))
+    (expect (equal '(nil t) (multiple-value-list (gethash "flag" ht)))))
   ;; Empty body yields empty table
-  (ok (= 0 (hash-table-count (sb::decode-form-body "")))))
+  (expect (= 0 (hash-table-count (sb::decode-form-body "")))))
 
-(deftest parse-initial
-  (ok (string= "BW" (sb::parse-initial "BW")))
-  (ok (string= "BW" (sb::parse-initial "   bw no wait BW please")))
-  (ok (string= "CGH" (sb::parse-initial "CGH")))
-  (ng (sb::parse-initial ""))
-  (ng (sb::parse-initial "lowercase only"))
-  (ng (sb::parse-initial nil)))
+(deftest parse-initial (:suite bot)
+  (expect (string= "BW" (sb::parse-initial "BW")))
+  (expect (string= "BW" (sb::parse-initial "   bw no wait BW please")))
+  (expect (string= "CGH" (sb::parse-initial "CGH")))
+  (expect (not (sb::parse-initial "")))
+  (expect (not (sb::parse-initial "lowercase only")))
+  (expect (not (sb::parse-initial nil))))
 
-(deftest slash-commands-table
+(deftest slash-commands-table (:suite bot)
   (let ((names (mapcar #'car sb::*slash-commands*)))
-    (ok (equal '("/book" "/view" "/iam" "/subscribe" "/unsubscribe" "/help") names)))
+    (expect (equal '("/book" "/view" "/iam" "/subscribe" "/unsubscribe" "/help") names)))
   ;; Every handler has a docstring (developer reference; users get +help-text+).
   (dolist (entry sb::*slash-commands*)
-    (ok (documentation (cdr entry) 'function) (format nil "~a has a docstring" (car entry)))))
+    (expect (documentation (cdr entry) 'function) (format nil "~a has a docstring" (car entry)))))
 
-(deftest cmd-help-includes-all-commands
+(deftest cmd-help-includes-all-commands (:suite bot)
   ;; /help posts the one user-facing help page, and that page names every
   ;; registered command, so adding a command without documenting it fails here.
   (let ((out (sb::cmd-help (make-hash-table :test #'equal))))
-    (ok (string= sb::+help-text+ out))
+    (expect (string= sb::+help-text+ out))
     (dolist (entry sb::*slash-commands*)
-      (ok (search (car entry) out) (format nil "help output mentions ~a" (car entry))))
+      (expect (search (car entry) out) (format nil "help output mentions ~a" (car entry))))
     ;; no developer notation leaks into what users read
     (dolist (jargon '("<" ">" "[" "]" "docstring" "argument"))
-      (ng (search jargon out) (format nil "help output contains ~s" jargon)))))
+      (expect (not (search jargon out)) (format nil "help output contains ~s" jargon)))))
 
-(deftest reply-channel-for
+(deftest reply-channel-for (:suite bot)
   (flet ((params (cmd)
            (let ((h (make-hash-table :test #'equal)))
              (setf (gethash "command" h) cmd)
              (setf (gethash "user_id" h) "U1")
              (setf (gethash "channel_id" h) "C1")
              h)))
-    (ok (string= "U1" (sb::reply-channel-for (params "/subscribe"))))
-    (ok (string= "U1" (sb::reply-channel-for (params "/unsubscribe"))))
-    (ok (string= "C1" (sb::reply-channel-for (params "/book"))))
-    (ok (string= "C1" (sb::reply-channel-for (params "/view"))))
-    (ok (string= "C1" (sb::reply-channel-for (params "/help"))))))
+    (expect (string= "U1" (sb::reply-channel-for (params "/subscribe"))))
+    (expect (string= "U1" (sb::reply-channel-for (params "/unsubscribe"))))
+    (expect (string= "C1" (sb::reply-channel-for (params "/book"))))
+    (expect (string= "C1" (sb::reply-channel-for (params "/view"))))
+    (expect (string= "C1" (sb::reply-channel-for (params "/help"))))))
 
 ;;; --- Scheduler bookkeeping ---
 
-(deftest today-date-key-matches-decoded-date
+(deftest today-date-key-matches-decoded-date (:suite bot)
   (multiple-value-bind (s m h day month year)
       (decode-universal-time (get-universal-time))
     (declare (ignore s m h))
-    (ok (= (+ (* year 10000) (* month 100) day)
-           (sb::today-date-key)))))
+    (expect (= (+ (* year 10000) (* month 100) day)
+               (sb::today-date-key)))))
 
-(deftest sent-reminders-resets-across-days
+(deftest sent-reminders-resets-across-days (:suite bot)
   (let ((sb::*sent-reminders* (make-hash-table :test #'equal))
         (sb::*sent-reminders-date* (- (sb::today-date-key) 1)))
     (setf (gethash '(stale) sb::*sent-reminders*) t)
     (sb::maybe-reset-sent-reminders)
-    (ok (= 0 (hash-table-count sb::*sent-reminders*)))
-    (ok (= (sb::today-date-key) sb::*sent-reminders-date*)))
+    (expect (= 0 (hash-table-count sb::*sent-reminders*)))
+    (expect (= (sb::today-date-key) sb::*sent-reminders-date*)))
   ;; Second call on same day is a no-op.
   (let ((sb::*sent-reminders* (make-hash-table :test #'equal))
         (sb::*sent-reminders-date* (sb::today-date-key)))
     (setf (gethash '(keep) sb::*sent-reminders*) t)
     (sb::maybe-reset-sent-reminders)
-    (ok (= 1 (hash-table-count sb::*sent-reminders*)))))
+    (expect (= 1 (hash-table-count sb::*sent-reminders*)))))
 
 ;;; --- Subscription CRUD (graph-db round-trip) ---
 ;;;
@@ -127,69 +129,69 @@ WITH-MOCKED-FUNCTIONS."))
      (unwind-protect (progn ,@body)
        (db:close-database))))
 
-(deftest subscription-add-upsert-remove
+(deftest subscription-add-upsert-remove (:suite bot)
   (with-temp-database
     (db:add-slack-subscription +test-user-id+ "BW")
     ;; Direct lookup outside a transaction, i.e. with GRAPH-DB:*GRAPH*
     ;; unbound: used to fail with VERTEX-TABLE (NIL) once a row existed.
     (let ((found (db:find-slack-subscription +test-user-id+)))
-      (ok found)
-      (ok (string= "BW" (db:initial-of found))))
-    (ok (equal '(("BW"))
-               (mapcar (lambda (s) (list (cdr s)))
-                       (remove-if-not
-                        (lambda (s) (string= (car s) +test-user-id+))
-                        (db:all-slack-subscriptions)))))
+      (expect found)
+      (expect (string= "BW" (db:initial-of found))))
+    (expect (equal '(("BW"))
+                   (mapcar (lambda (s) (list (cdr s)))
+                           (remove-if-not
+                            (lambda (s) (string= (car s) +test-user-id+))
+                            (db:all-slack-subscriptions)))))
     (db:add-slack-subscription +test-user-id+ "CG")
-    (ok (equal '(("CG"))
-               (mapcar (lambda (s) (list (cdr s)))
-                       (remove-if-not
-                        (lambda (s) (string= (car s) +test-user-id+))
-                        (db:all-slack-subscriptions)))))
-    (ok (db:remove-slack-subscription +test-user-id+))
-    (ng (find +test-user-id+ (db:all-slack-subscriptions)
-              :key #'car :test #'string=))
-    (ng (db:remove-slack-subscription +test-user-id+))))
+    (expect (equal '(("CG"))
+                   (mapcar (lambda (s) (list (cdr s)))
+                           (remove-if-not
+                            (lambda (s) (string= (car s) +test-user-id+))
+                            (db:all-slack-subscriptions)))))
+    (expect (db:remove-slack-subscription +test-user-id+))
+    (expect (not (find +test-user-id+ (db:all-slack-subscriptions)
+                       :key #'car :test #'string=)))
+    (expect (not (db:remove-slack-subscription +test-user-id+)))))
 
 ;; A Slack user id is one user whatever its case: it finds and updates the
 ;; one vertex, and the store refuses a second.
-(deftest user-ids-are-unique-whatever-their-case
+(deftest user-ids-are-unique-whatever-their-case (:suite bot)
   (with-temp-database
     (db:add-slack-subscription "UABC123" "BW")
-    (ok (string= "BW" (db:initial-of (db:find-slack-subscription "uabc123"))))
+    (expect (string= "BW" (db:initial-of (db:find-slack-subscription "uabc123"))))
     (db:add-slack-subscription "uabc123" "CG")
-    (ok (equal '(("UABC123" . "CG")) (db:all-slack-subscriptions)))
-    (ok (signals (let ((graph-db:*graph* db:*database*))
-                   (graph-db:with-transaction ()
-                     (db:make-slack-subscription :user-id "Uabc123" :initial "DM")))
-                 'graph-db:unique-constraint-violation))
-    (ok (equal '(("UABC123" . "CG")) (db:all-slack-subscriptions)))))
+    (expect (equal '(("UABC123" . "CG")) (db:all-slack-subscriptions)))
+    (expect-signals graph-db:unique-constraint-violation
+                    (let ((graph-db:*graph* db:*database*))
+                      (graph-db:with-transaction ()
+                        (db:make-slack-subscription :user-id "Uabc123" :initial "DM"))))
+    (expect (equal '(("UABC123" . "CG")) (db:all-slack-subscriptions)))))
 
 ;;; --- Where the store lives ---
 
-(deftest store-path-honors-env-var
+(deftest store-path-honors-env-var (:suite bot)
   (let ((saved (uiop:getenvp "BHW_WWW_DATA")))
     (unwind-protect
          (progn
            (setf (uiop:getenv "BHW_WWW_DATA") "/tmp/pi-env-var-test/")
-           (ok (equal #p"/tmp/pi-env-var-test/slack-bot/" (db:store-path)))
+           (expect (equal #p"/tmp/pi-env-var-test/slack-bot/" (db:store-path)))
            ;; Empty / unset: the XDG default
            (setf (uiop:getenv "BHW_WWW_DATA") "")
-           (ok (equal (uiop:xdg-data-home "bhw-www/slack-bot/")
-                      (db:store-path))))
+           (expect (equal (uiop:xdg-data-home "bhw-www/slack-bot/")
+                          (db:store-path))))
       (setf (uiop:getenv "BHW_WWW_DATA") (or saved "")))))
 
-(deftest open-database-creates-missing-directory
+(deftest open-database-creates-missing-directory (:suite bot)
   (with-temp-data-root (root)
     (let ((store (uiop:subpathname root "slack-bot/")))
-      (ng (uiop:directory-exists-p store))
+      (expect (not (uiop:directory-exists-p store)))
       (db:open-database)
       (unwind-protect
            ;; MAKE-GRAPH creates schema.dat and heap.dat eagerly; no
            ;; transaction is needed.
            (let ((files (mapcar #'file-namestring (uiop:directory-files store))))
-             (ok (member "heap.dat" files :test #'string=))
-             (ok (member "schema.dat" files :test #'string=)))
+             (expect (member "heap.dat" files :test #'string=))
+             (expect (member "schema.dat" files :test #'string=)))
         (db:close-database)))))
 
 ;;; --- Subscribe / unsubscribe handlers (stubs for DB side-effects) ---
@@ -200,34 +202,34 @@ WITH-MOCKED-FUNCTIONS."))
           do (setf (gethash k h) v))
     h))
 
-(deftest cmd-subscribe-requires-user-id
+(deftest cmd-subscribe-requires-user-id (:suite bot)
   (let ((reply (sb::cmd-subscribe (make-params "text" "BW"))))
-    (ok (search "Slack user" reply))))
+    (expect (search "Slack user" reply))))
 
-(deftest cmd-subscribe-requires-initial
+(deftest cmd-subscribe-requires-initial (:suite bot)
   (let ((reply (sb::cmd-subscribe (make-params "user_id" "Uabc" "text" ""))))
-    (ok (search "Usage" reply))))
+    (expect (search "Usage" reply))))
 
-(deftest cmd-subscribe-happy-path
+(deftest cmd-subscribe-happy-path (:suite bot)
   (with-temp-database
       (let ((reply (sb::cmd-subscribe
                     (make-params "user_id" +test-user-id+
                                  "text" "please use BW thanks"))))
-        (ok (search "BW" reply))
-        (ok (search +test-user-id+
-                    (format nil "~{~A~%~}"
-                            (mapcar #'car (db:all-slack-subscriptions))))))))
+        (expect (search "BW" reply))
+        (expect (search +test-user-id+
+                        (format nil "~{~A~%~}"
+                                (mapcar #'car (db:all-slack-subscriptions))))))))
 
-(deftest cmd-unsubscribe-when-not-subscribed
+(deftest cmd-unsubscribe-when-not-subscribed (:suite bot)
   (with-temp-database
       (let ((reply (sb::cmd-unsubscribe (make-params "user_id" +test-user-id+))))
-        (ok (search "not subscribed" reply)))))
+        (expect (search "not subscribed" reply)))))
 
-(deftest cmd-unsubscribe-after-subscribe
+(deftest cmd-unsubscribe-after-subscribe (:suite bot)
   (with-temp-database
       (sb::cmd-subscribe (make-params "user_id" +test-user-id+ "text" "BW"))
     (let ((reply (sb::cmd-unsubscribe (make-params "user_id" +test-user-id+))))
-      (ok (search "Unsubscribed" reply)))))
+      (expect (search "Unsubscribed" reply)))))
 
 (defun unix-now ()
   "Current time as Unix epoch seconds, as Slack sends it."
@@ -267,41 +269,41 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
           do (setf (gethash k h) v))
     h))
 
-(deftest signature-verification
+(deftest signature-verification (:suite bot)
   (let ((sb::*slack-signing-secret* "testsecret")
         (ts (princ-to-string (unix-now)))
         (body "command=%2Fbook&text=hi"))
-    (ok (sb::verify-slack-signature ts body (sign "testsecret" ts body)))
+    (expect (sb::verify-slack-signature ts body (sign "testsecret" ts body)))
     ;; tampered body or wrong secret
-    (ng (sb::verify-slack-signature ts (concatenate 'string body "x") (sign "testsecret" ts body)))
-    (ng (sb::verify-slack-signature ts body (sign "othersecret" ts body)))
+    (expect (not (sb::verify-slack-signature ts (concatenate 'string body "x") (sign "testsecret" ts body))))
+    (expect (not (sb::verify-slack-signature ts body (sign "othersecret" ts body))))
     ;; stale timestamp (replay protection)
     (let ((old (princ-to-string (- (unix-now) 1000))))
-      (ng (sb::verify-slack-signature old body (sign "testsecret" old body))))
+      (expect (not (sb::verify-slack-signature old body (sign "testsecret" old body)))))
     ;; missing or malformed pieces
-    (ng (sb::verify-slack-signature nil body "v0=00"))
-    (ng (sb::verify-slack-signature ts body nil))
-    (ng (sb::verify-slack-signature "not-a-number" body "v0=00"))
+    (expect (not (sb::verify-slack-signature nil body "v0=00")))
+    (expect (not (sb::verify-slack-signature ts body nil)))
+    (expect (not (sb::verify-slack-signature "not-a-number" body "v0=00")))
     ;; Slack signs the UTF-8 octets, so a body beyond ASCII verifies too, and
     ;; a signature header beyond Latin-1 is refused rather than signalling
     (let ((utf8 "{\"text\":\"Marín → 日本\"}"))
-      (ok (sb::verify-slack-signature ts utf8 (sign "testsecret" ts utf8))))
-    (ng (sb::verify-slack-signature ts body "v0=日本")))
+      (expect (sb::verify-slack-signature ts utf8 (sign "testsecret" ts utf8))))
+    (expect (not (sb::verify-slack-signature ts body "v0=日本"))))
   ;; no secret configured -> nothing verifies
   (let ((sb::*slack-signing-secret* nil)
         (ts (princ-to-string (unix-now))))
-    (ng (sb::verify-slack-signature ts "b" (sign "testsecret" ts "b"))))
+    (expect (not (sb::verify-slack-signature ts "b" (sign "testsecret" ts "b")))))
   ;; nor with an empty one, the key anyone could sign with
   (let ((sb::*slack-signing-secret* "")
         (ts (princ-to-string (unix-now))))
-    (ng (sb::verify-slack-signature ts "b" (sign "" ts "b")))))
+    (expect (not (sb::verify-slack-signature ts "b" (sign "" ts "b"))))))
 
-(deftest slack-control-sequences-escaped
+(deftest slack-control-sequences-escaped (:suite bot)
   ;; what a reply quotes back cannot ping a channel or disguise a link
-  (ok (string= "&lt;!channel&gt; &lt;https://x.example|y&gt; a &amp; b -&gt; c"
-               (sb::escape-control-sequences
-                "<!channel> <https://x.example|y> a &amp; b -> c")))
-  (ok (string= "plain *bold* `code`" (sb::escape-control-sequences "plain *bold* `code`")))
+  (expect (string= "&lt;!channel&gt; &lt;https://x.example|y&gt; a &amp; b -&gt; c"
+                   (sb::escape-control-sequences
+                    "<!channel> <https://x.example|y> a &amp; b -> c")))
+  (expect (string= "plain *bold* `code`" (sb::escape-control-sequences "plain *bold* `code`")))
   ;; and POST-SLACK-MESSAGE sends the escaped text
   (let ((sent nil))
     (with-mocked-functions ((http-request (lambda (url &key content &allow-other-keys)
@@ -309,66 +311,66 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                             (setf sent (com.inuoe.jzon:parse content))
                                             "{\"ok\":true}")))
       (sb::post-slack-message "C1" "I can't read \"<!here>\" as a day"))
-    (ok (string= "I can't read \"&lt;!here&gt;\" as a day" (gethash "text" sent)))))
+    (expect (string= "I can't read \"&lt;!here&gt;\" as a day" (gethash "text" sent)))))
 
-(deftest request-helpers
+(deftest request-helpers (:suite bot)
   ;; strip-mention
-  (ok (string= "book a van" (sb::strip-mention "<@U123ABC> book a van")))
-  (ok (string= "book a van" (sb::strip-mention "book a van")))
-  (ok (string= "hi <@U123ABC>" (sb::strip-mention "hi <@U123ABC>")))
-  (ok (string= "" (sb::strip-mention "<@U123ABC>")))
+  (expect (string= "book a van" (sb::strip-mention "<@U123ABC> book a van")))
+  (expect (string= "book a van" (sb::strip-mention "book a van")))
+  (expect (string= "hi <@U123ABC>" (sb::strip-mention "hi <@U123ABC>")))
+  (expect (string= "" (sb::strip-mention "<@U123ABC>")))
   ;; json-response
   (let ((resp (sb::json-response 200 (plist-hash-table '("challenge" "abc") :test #'equal))))
-    (ok (= 200 (first resp)))
-    (ok (equal '(:content-type "application/json") (second resp)))
-    (ok (string= "abc" (gethash "challenge" (com.inuoe.jzon:parse (first (third resp)))))))
+    (expect (= 200 (first resp)))
+    (expect (equal '(:content-type "application/json") (second resp)))
+    (expect (string= "abc" (gethash "challenge" (com.inuoe.jzon:parse (first (third resp)))))))
   ;; read-body-octets reads the body as it came and tolerates a missing one
   (flet ((body (env)
            (let ((octets (sb::read-body-octets env)))
              (and octets (flexi-streams:octets-to-string octets :external-format :utf-8)))))
-    (ok (string= "héllo=wörld" (body (body-env "héllo=wörld"))))
-    (ok (string= "" (body (body-env ""))))
-    (ng (body '(:path-info "/x")))
+    (expect (string= "héllo=wörld" (body (body-env "héllo=wörld"))))
+    (expect (string= "" (body (body-env ""))))
+    (expect (not (body '(:path-info "/x"))))
     ;; ...and reads no more than *MAX-BODY-OCTETS*, whatever the length declared
     (let ((sb::*max-body-octets* 4))
-      (ok (string= "abcd" (body (body-env "abcd"))))
-      (ng (body (body-env "abcde")))
-      (ng (body (body-env "abcde" :content-length 1000)))
-      (ok (string= "ab" (body (body-env "ab" :content-length 2))))
+      (expect (string= "abcd" (body (body-env "abcd"))))
+      (expect (not (body (body-env "abcde"))))
+      (expect (not (body (body-env "abcde" :content-length 1000))))
+      (expect (string= "ab" (body (body-env "ab" :content-length 2))))
       ;; a body longer than it declares is refused too
-      (ng (body (body-env "abc" :content-length 2)))))
+      (expect (not (body (body-env "abc" :content-length 2))))))
   ;; help text describes the free-form contract
   (dolist (needle '("destination" "day" "passengers" "times" "vehicle" "re-send"
                     "/view" "/subscribe" "/unsubscribe" "/help"))
-    (ok (search needle sb::+help-text+) (format nil "help mentions ~a" needle))))
+    (expect (search needle sb::+help-text+) (format nil "help mentions ~a" needle))))
 
-(deftest endpoint-routing
+(deftest endpoint-routing (:suite bot)
   ;; GET is not the bot's, even on the slack paths; nor is a POST elsewhere
-  (ng (sb:slack-request-p '(:request-method :get :path-info "/slack/events")))
-  (ng (sb:slack-request-p (body-env "x" :request-method :post :path-info "/other")))
-  (ok (sb:slack-request-p '(:request-method :post :path-info "/slack/events")))
-  (ok (sb:slack-request-p '(:request-method :post :path-info "/slack/commands")))
+  (expect (not (sb:slack-request-p '(:request-method :get :path-info "/slack/events"))))
+  (expect (not (sb:slack-request-p (body-env "x" :request-method :post :path-info "/other"))))
+  (expect (sb:slack-request-p '(:request-method :post :path-info "/slack/events")))
+  (expect (sb:slack-request-p '(:request-method :post :path-info "/slack/commands")))
   ;; each path reaches its handler: with no body, 400
-  (ok (= 400 (first (sb:slack-response
-                     '(:request-method :post :path-info "/slack/events")))))
-  (ok (= 400 (first (sb:slack-response
-                     '(:request-method :post :path-info "/slack/commands")))))
+  (expect (= 400 (first (sb:slack-response
+                         '(:request-method :post :path-info "/slack/events")))))
+  (expect (= 400 (first (sb:slack-response
+                         '(:request-method :post :path-info "/slack/commands")))))
   (let ((sb::*slack-signing-secret* "testsecret"))
-    (ok (search "Unknown command: /bogus"
-                (first (third (sb:slack-response
-                               (signed-env "/slack/commands"
-                                           "command=%2Fbogus&user_id=U1&channel_id=C1"))))))
-    (ok (string= "abc"
-                 (gethash "challenge"
-                          (com.inuoe.jzon:parse
-                           (first (third (sb:slack-response
-                                          (signed-env "/slack/events"
-                                                      "{\"type\":\"url_verification\",\"challenge\":\"abc\"}"))))))))))
+    (expect (search "Unknown command: /bogus"
+                    (first (third (sb:slack-response
+                                   (signed-env "/slack/commands"
+                                               "command=%2Fbogus&user_id=U1&channel_id=C1"))))))
+    (expect (string= "abc"
+                     (gethash "challenge"
+                              (com.inuoe.jzon:parse
+                               (first (third (sb:slack-response
+                                              (signed-env "/slack/events"
+                                                          "{\"type\":\"url_verification\",\"challenge\":\"abc\"}"))))))))))
 
 ;; The signature is checked on the body's octets before they are decoded: a
 ;; body that is not UTF-8 (here its last character cut short) is refused
 ;; with 403 unsigned, where its decoding signalled, and with 400 signed.
-(deftest bodies-that-are-not-utf-8
+(deftest bodies-that-are-not-utf-8 (:suite bot)
   (let* ((sb::*slack-signing-secret* "testsecret")
          (octets (concatenate '(vector (unsigned-byte 8))
                               (flexi-streams:string-to-octets "token=x&text=" :external-format :utf-8)
@@ -389,65 +391,65 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                                      (format nil "v0:~A:" ts) :external-format :utf-8))
                          (ironclad:update-hmac hmac octets)
                          (format nil "v0=~(~{~2,'0X~}~)" (coerce (ironclad:hmac-digest hmac) 'list)))))
-        (ok (sb::verify-slack-signature ts octets signature))
-        (ok (= 403 (first (sb:slack-response (env "v0=00")))))
-        (ok (= 400 (first (sb:slack-response (env signature)))))))))
+        (expect (sb::verify-slack-signature ts octets signature))
+        (expect (= 403 (first (sb:slack-response (env "v0=00")))))
+        (expect (= 400 (first (sb:slack-response (env signature)))))))))
 
-(deftest events-endpoint
+(deftest events-endpoint (:suite bot)
   (let ((sb::*slack-signing-secret* "testsecret"))
     ;; the url_verification handshake echoes the challenge as JSON
     (let ((resp (sb::handle-slack-request
                  (signed-env "/slack/events"
                              "{\"type\":\"url_verification\",\"challenge\":\"xyz\"}"))))
-      (ok (= 200 (first resp)))
-      (ok (equal '(:content-type "application/json") (second resp)))
-      (ok (string= "xyz" (gethash "challenge" (com.inuoe.jzon:parse (first (third resp)))))))
+      (expect (= 200 (first resp)))
+      (expect (equal '(:content-type "application/json") (second resp)))
+      (expect (string= "xyz" (gethash "challenge" (com.inuoe.jzon:parse (first (third resp)))))))
     ;; bad or missing signature -> 403; no body -> 400
-    (ok (= 403 (first (sb::handle-slack-request
-                       (signed-env "/slack/events" "{\"type\":\"url_verification\"}"
-                                   :signature "v0=bad")))))
-    (ok (= 403 (first (sb::handle-slack-request
-                       (body-env "{}" :request-method :post :path-info "/slack/events")))))
-    (ok (= 400 (first (sb::handle-slack-request '(:request-method :post :path-info "/slack/events")))))
+    (expect (= 403 (first (sb::handle-slack-request
+                           (signed-env "/slack/events" "{\"type\":\"url_verification\"}"
+                                       :signature "v0=bad")))))
+    (expect (= 403 (first (sb::handle-slack-request
+                           (body-env "{}" :request-method :post :path-info "/slack/events")))))
+    (expect (= 400 (first (sb::handle-slack-request '(:request-method :post :path-info "/slack/events")))))
     ;; retries are acknowledged but not processed; first deliveries dispatch
     (let ((events '()))
       (with-mocked-functions ((sb::handle-message-event (lambda (event) (push event events) nil)))
         (let ((body "{\"type\":\"event_callback\",\"event\":{\"type\":\"message\",\"text\":\"hi\"}}"))
-          (ok (= 200 (first (sb::handle-slack-request
-                             (signed-env "/slack/events" body
-                                         :extra-headers '("x-slack-retry-num" "1"))))))
-          (ok (= 0 (length events)))
-          (ok (= 200 (first (sb::handle-slack-request (signed-env "/slack/events" body)))))
-          (ok (= 1 (length events)))
-          (ok (string= "hi" (gethash "text" (first events)))))
+          (expect (= 200 (first (sb::handle-slack-request
+                                 (signed-env "/slack/events" body
+                                             :extra-headers '("x-slack-retry-num" "1"))))))
+          (expect (= 0 (length events)))
+          (expect (= 200 (first (sb::handle-slack-request (signed-env "/slack/events" body)))))
+          (expect (= 1 (length events)))
+          (expect (string= "hi" (gethash "text" (first events)))))
         ;; an event_callback without an event is harmless
-        (ok (= 200 (first (sb::handle-slack-request
-                           (signed-env "/slack/events" "{\"type\":\"event_callback\"}")))))
-        (ok (= 1 (length events)))))
+        (expect (= 200 (first (sb::handle-slack-request
+                               (signed-env "/slack/events" "{\"type\":\"event_callback\"}")))))
+        (expect (= 1 (length events)))))
     ;; unknown payload types are acknowledged
-    (ok (= 200 (first (sb::handle-slack-request
-                       (signed-env "/slack/events" "{\"type\":\"something_else\"}")))))))
+    (expect (= 200 (first (sb::handle-slack-request
+                           (signed-env "/slack/events" "{\"type\":\"something_else\"}")))))))
 
-(deftest commands-endpoint
+(deftest commands-endpoint (:suite bot)
   (let ((sb::*slack-signing-secret* "testsecret"))
-    (ok (= 403 (first (sb::handle-slash-command
-                       (signed-env "/slack/commands" "command=%2Fhelp" :signature "v0=bad")))))
-    (ok (= 400 (first (sb::handle-slash-command '(:request-method :post :path-info "/slack/commands")))))
+    (expect (= 403 (first (sb::handle-slash-command
+                           (signed-env "/slack/commands" "command=%2Fhelp" :signature "v0=bad")))))
+    (expect (= 400 (first (sb::handle-slash-command '(:request-method :post :path-info "/slack/commands")))))
     (let ((resp (sb::handle-slash-command
                  (signed-env "/slack/commands" "command=%2Fbogus&user_id=U1&channel_id=C1"))))
-      (ok (= 200 (first resp)))
-      (ok (search "Unknown command: /bogus" (first (third resp)))))
+      (expect (= 200 (first resp)))
+      (expect (search "Unknown command: /bogus" (first (third resp)))))
     ;; a known command runs in a worker thread and posts its reply to the channel
     (let ((posted '()))
       (with-mocked-functions ((sb::post-slack-message
                                (lambda (channel text) (push (cons channel text) posted))))
         (let ((resp (sb::handle-slash-command
                      (signed-env "/slack/commands" "command=%2Fhelp&user_id=U1&channel_id=C1"))))
-          (ok (= 200 (first resp)))
+          (expect (= 200 (first resp)))
           (loop repeat 100 until posted do (sleep 0.05))
-          (ok (= 1 (length posted)))
-          (ok (string= "C1" (car (first posted))))
-          (ok (search "/book" (cdr (first posted)))))))
+          (expect (= 1 (length posted)))
+          (expect (string= "C1" (car (first posted))))
+          (expect (search "/book" (cdr (first posted)))))))
     ;; subscribe replies go to the user as a DM
     (let ((posted '()))
       (with-mocked-functions ((sb::post-slack-message
@@ -459,14 +461,14 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         (sb::handle-slash-command
          (signed-env "/slack/commands" "command=%2Fsubscribe&text=BW&user_id=U7&channel_id=C1"))
         (loop repeat 100 until posted do (sleep 0.05))
-        (ok (= 1 (length posted)))
-        (ok (string= "U7" (car (first posted))))
-        (ok (search "Subscribed" (cdr (first posted))))))))
+        (expect (= 1 (length posted)))
+        (expect (string= "U7" (car (first posted))))
+        (expect (search "Subscribed" (cdr (first posted))))))))
 
-(deftest cmd-book-replies
-  (ok (search "Usage" (sb::cmd-book (make-params "text" ""))))
-  (ok (search "Usage" (sb::cmd-book (make-params "text" "   "))))
-  (ok (search "Usage" (sb::cmd-book (make-params))))
+(deftest cmd-book-replies (:suite bot)
+  (expect (search "Usage" (sb::cmd-book (make-params "text" ""))))
+  (expect (search "Usage" (sb::cmd-book (make-params "text" "   "))))
+  (expect (search "Usage" (sb::cmd-book (make-params))))
   ;; an incomplete booking returns the re-send prompt, not an error banner
   (with-mocked-functions ((vb:propose-natural
                            (lambda (text &key week registered-initials)
@@ -475,32 +477,32 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                                            :understood '(:destination "pool")
                                                            :text text))))
     (let ((reply (sb::cmd-book (make-params "text" "for the pool for MM"))))
-      (ok (search "Please re-send" reply))
-      (ok (search "destination: pool" reply))
-      (ok (search (bn:missing-piece-hint :day) reply))
-      (ng (search "Booking failed" reply))))
+      (expect (search "Please re-send" reply))
+      (expect (search "destination: pool" reply))
+      (expect (search (bn:missing-piece-hint :day) reply))
+      (expect (not (search "Booking failed" reply)))))
   ;; when there is nothing to propose, what was printed about why is the reply
   (with-mocked-functions ((vb:propose-natural
                            (lambda (text &key week registered-initials)
                              (declare (ignore text week registered-initials))
                              (format t "No vehicle is free~%")
                              nil)))
-    (ok (search "No vehicle is free" (sb::cmd-book (make-params "text" "x")))))
+    (expect (search "No vehicle is free" (sb::cmd-book (make-params "text" "x")))))
   ;; silent success
   (with-mocked-functions ((vb:propose-natural
                            (lambda (text &key week registered-initials)
                              (declare (ignore text week registered-initials))
                              nil)))
-    (ok (search "no output" (sb::cmd-book (make-params "text" "x")))))
+    (expect (search "no output" (sb::cmd-book (make-params "text" "x")))))
   ;; other errors are reported with their condition type
   (with-mocked-functions ((vb:propose-natural
                            (lambda (text &key week registered-initials)
                              (declare (ignore text week registered-initials))
                              (error "boom"))))
     (let ((reply (sb::cmd-book (make-params "text" "x"))))
-      (ok (search "Booking failed [SIMPLE-ERROR]" reply))
-      (ok (search "boom" reply))
-      (ok (search "/help" reply))))
+      (expect (search "Booking failed [SIMPLE-ERROR]" reply))
+      (expect (search "boom" reply))
+      (expect (search "/help" reply))))
   ;; the initials registered with /iam or /subscribe reach BOOK-NATURAL, once
   ;; each, so a request may write them in lowercase
   (let ((seen :none))
@@ -515,44 +517,44 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                (format t "booked")
                                nil)))
       (sb::cmd-book (make-params "text" "dmm and cg to the pool"))
-      (ok (= 3 (length seen)))
-      (ng (set-exclusive-or '("DMM" "BW" "CG") seen :test #'string=)))))
+      (expect (= 3 (length seen)))
+      (expect (not (set-exclusive-or '("DMM" "BW" "CG") seen :test #'string=))))))
 
-(deftest cmd-view-replies
+(deftest cmd-view-replies (:suite bot)
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range) (format t "TABLE for ~a" range) "ignored")))
-    (ok (equal '("TABLE for today") (sb::cmd-view (make-params "text" ""))))
-    (ok (equal '("TABLE for today") (sb::cmd-view (make-params))))
-    (ok (equal '("TABLE for Apr 20 to Apr 26")
-               (sb::cmd-view (make-params "text" " Apr 20 to Apr 26 ")))))
+    (expect (equal '("TABLE for today") (sb::cmd-view (make-params "text" ""))))
+    (expect (equal '("TABLE for today") (sb::cmd-view (make-params))))
+    (expect (equal '("TABLE for Apr 20 to Apr 26")
+                   (sb::cmd-view (make-params "text" " Apr 20 to Apr 26 ")))))
   ;; the schedule is posted as it is listed, mrkdwn and all, with no code
   ;; fences: the rows of a fixed-width table wrap on a phone
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range) (declare (ignore range))
                              (format t "*Mon Apr 20*~%• *8 am* · DGH · SHMS~%      MM~%")
                              "ignored")))
-    (ok (equal (list (format nil "*Mon Apr 20*~%• *8 am* · DGH · SHMS~%      MM"))
-               (sb::cmd-view (make-params "text" "today")))))
+    (expect (equal (list (format nil "*Mon Apr 20*~%• *8 am* · DGH · SHMS~%      MM"))
+                   (sb::cmd-view (make-params "text" "today")))))
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range) (declare (ignore range)) (error "no sheet"))))
     (let ((reply (sb::cmd-view (make-params "text" "tomorrow"))))
-      (ok (search "View failed" reply))
-      (ok (search "no sheet" reply))))
+      (expect (search "View failed" reply))
+      (expect (search "no sheet" reply))))
   ;; a range it cannot read -- a question, say -- gets examples, and the
   ;; schedule is not read
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range)
-                             (fail (format nil "VIEW-SCHEDULE ran for ~s" range)))))
+                             (expect nil (format nil "VIEW-SCHEDULE ran for ~s" range)))))
     (dolist (text '("xyzzy" "when is my ride home tuesday"
                     "what's on the van this week?"))
       (let ((reply (sb::cmd-view (make-params "text" text))))
-        (ok (search (format nil "I can't read \"~a\"" text) reply))
-        (ok (search "/view tomorrow" reply))))))
+        (expect (search (format nil "I can't read \"~a\"" text) reply))
+        (expect (search "/view tomorrow" reply))))))
 
-(deftest message-chunks
+(deftest message-chunks (:suite bot)
   ;; short text: one message, without the newline that ends it
-  (ok (equal '("No trips.") (sb::message-chunks (format nil "No trips.~%"))))
-  (ok (null (sb::message-chunks "")))
+  (expect (equal '("No trips.") (sb::message-chunks (format nil "No trips.~%"))))
+  (expect (null (sb::message-chunks "")))
   ;; long text is split between days (at blank lines), every part under the
   ;; limit, and no day lost, duplicated or cut in two
   (let* ((days (loop for d from 1 to 8
@@ -561,23 +563,23 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                            collect (format nil "• ROW ~d-~d ~a" d r
                                                            (make-string 30 :initial-element #\z))))))
          (parts (sb::message-chunks (format nil "~{~a~^~2%~}~%" days) :limit 700)))
-    (ok (> (length parts) 1))
+    (expect (> (length parts) 1))
     (dolist (p parts)
-      (ok (<= (length p) 700))
-      (ok (uiop:string-prefix-p "*Day " p)))
-    (ok (equal days
-               (loop for p in parts append (cl-ppcre:split "\\n\\n" p)))))
+      (expect (<= (length p) 700))
+      (expect (uiop:string-prefix-p "*Day " p)))
+    (expect (equal days
+                   (loop for p in parts append (cl-ppcre:split "\\n\\n" p)))))
   ;; a day longer than the limit is split between its lines
   (let* ((lines (loop for i from 1 to 30
                       collect (format nil "line ~2d ~a" i (make-string 40 :initial-element #\x))))
          (parts (sb::message-chunks (format nil "short day~2%~{~a~%~}" lines) :limit 300)))
-    (ok (string= "short day" (first parts)))
+    (expect (string= "short day" (first parts)))
     (dolist (p parts)
-      (ok (<= (length p) 300)))
-    (ok (equal lines
-               (loop for p in (rest parts) append (cl-ppcre:split "\\n" p))))))
+      (expect (<= (length p) 300)))
+    (expect (equal lines
+                   (loop for p in (rest parts) append (cl-ppcre:split "\\n" p))))))
 
-(deftest message-events
+(deftest message-events (:suite bot)
   (let ((posted '())
         (booked '()))
     (with-mocked-functions ((sb::post-slack-message
@@ -588,12 +590,12 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                (push text booked)
                                (format t "booked ~a" text))))
       ;; ignored events post nothing and return NIL
-      (ng (sb::handle-message-event (message-event "text" "x" "channel" "C1" "bot_id" "B1")))
-      (ng (sb::handle-message-event (message-event "text" "x" "channel" "C1" "subtype" "edited")))
-      (ng (sb::handle-message-event (message-event "text" "   " "channel" "C1")))
-      (ng (sb::handle-message-event (message-event "channel" "C1")))
-      (ng (sb::handle-message-event (message-event "text" "x")))
-      (ok (= 0 (length posted)))
+      (expect (not (sb::handle-message-event (message-event "text" "x" "channel" "C1" "bot_id" "B1"))))
+      (expect (not (sb::handle-message-event (message-event "text" "x" "channel" "C1" "subtype" "edited"))))
+      (expect (not (sb::handle-message-event (message-event "text" "   " "channel" "C1"))))
+      (expect (not (sb::handle-message-event (message-event "channel" "C1"))))
+      (expect (not (sb::handle-message-event (message-event "text" "x"))))
+      (expect (= 0 (length posted)))
       ;; Anything that does not start with a command -- a booking in plain
       ;; words, a question, small talk, "help" -- gets the pointer to the
       ;; commands, synchronously, and nothing is read or booked.
@@ -603,37 +605,37 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                       "what's on the van this week?"
                       "thanks!" "help" "?"))
         (setf posted '())
-        (ng (sb::handle-message-event (message-event "text" text "channel" "C2")))
-        (ok (= 1 (length posted)) text)
-        (ok (string= "C2" (car (first posted))))
-        (ok (string= sb::+commands-only-reply+ (cdr (first posted)))))
-      (ok (equal '() booked))
+        (expect (not (sb::handle-message-event (message-event "text" text "channel" "C2"))))
+        (expect (= 1 (length posted)) text)
+        (expect (string= "C2" (car (first posted))))
+        (expect (string= sb::+commands-only-reply+ (cdr (first posted)))))
+      (expect (equal '() booked))
       ;; the pointer names every command
       (dolist (entry sb::*slash-commands*)
-        (ok (search (car entry) sb::+commands-only-reply+)
-            (format nil "the pointer mentions ~a" (car entry))))
+        (expect (search (car entry) sb::+commands-only-reply+)
+                (format nil "the pointer mentions ~a" (car entry))))
       ;; /help as message text posts the help page
       (setf posted '())
       (bt:join-thread (sb::handle-message-event (message-event "text" "/help" "channel" "C1")))
-      (ok (string= sb::+help-text+ (cdr (first posted)))))))
+      (expect (string= sb::+help-text+ (cdr (first posted)))))))
 
-(deftest parse-slash-text
+(deftest parse-slash-text (:suite bot)
   (multiple-value-bind (cmd args) (sb::parse-slash-text "/view")
-    (ok (string= "/view" cmd))
-    (ok (string= "" args)))
+    (expect (string= "/view" cmd))
+    (expect (string= "" args)))
   (multiple-value-bind (cmd args) (sb::parse-slash-text "/view  this week and next week ")
-    (ok (string= "/view" cmd))
-    (ok (string= "this week and next week" args)))
+    (expect (string= "/view" cmd))
+    (expect (string= "this week and next week" args)))
   ;; an argument line may itself span lines
   (multiple-value-bind (cmd args) (sb::parse-slash-text (format nil "/book a van~%for MM"))
-    (ok (string= "/book" cmd))
-    (ok (string= (format nil "a van~%for MM") args)))
+    (expect (string= "/book" cmd))
+    (expect (string= (format nil "a van~%for MM") args)))
   ;; plain requests, and a slash that is not a command word, are not commands
-  (ng (sb::parse-slash-text "book a van for MM"))
-  (ng (sb::parse-slash-text "9/4 trip to town"))
-  (ng (sb::parse-slash-text "/ view")))
+  (expect (not (sb::parse-slash-text "book a van for MM")))
+  (expect (not (sb::parse-slash-text "9/4 trip to town")))
+  (expect (not (sb::parse-slash-text "/ view"))))
 
-(deftest message-event-slash-commands
+(deftest message-event-slash-commands (:suite bot)
   ;; A client that does not expand slash commands sends "/view" as message
   ;; text; it must show the schedule, not book a trip to "view".
   (let ((posted '())
@@ -650,25 +652,25 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                (format t "TABLE for ~a" range) "ignored")))
       (bt:join-thread (sb::handle-message-event
                        (message-event "text" "/view" "channel" "C1" "user" "U1")))
-      (ok (= 0 (length booked)))
-      (ok (string= "C1" (car (first posted))))
-      (ok (search "TABLE for today" (cdr (first posted))))
+      (expect (= 0 (length booked)))
+      (expect (string= "C1" (car (first posted))))
+      (expect (search "TABLE for today" (cdr (first posted))))
       ;; the rest of the line is the date range, mention prefix and all
       (bt:join-thread (sb::handle-message-event
                        (message-event "text" "<@U9> /view tomorrow" "channel" "C1" "user" "U1")))
-      (ok (search "TABLE for tomorrow" (cdr (first posted))))
-      (ok (= 0 (length booked)))
+      (expect (search "TABLE for tomorrow" (cdr (first posted))))
+      (expect (= 0 (length booked)))
       ;; /book still books, with the command word stripped
       (bt:join-thread (sb::handle-message-event
                        (message-event "text" "/book for the pool" "channel" "C1" "user" "U1")))
-      (ok (equal '("for the pool") booked))
+      (expect (equal '("for the pool") booked))
       ;; a mistyped command is named rather than booked
-      (ng (sb::handle-message-event
-           (message-event "text" "/vew tomorrow" "channel" "C1" "user" "U1")))
-      (ok (equal '("for the pool") booked))
-      (ok (search "Unknown command: /vew" (cdr (first posted)))))))
+      (expect (not (sb::handle-message-event
+                    (message-event "text" "/vew tomorrow" "channel" "C1" "user" "U1"))))
+      (expect (equal '("for the pool") booked))
+      (expect (search "Unknown command: /vew" (cdr (first posted)))))))
 
-(deftest message-event-subscribe-uses-event-user
+(deftest message-event-subscribe-uses-event-user (:suite bot)
   ;; /subscribe as message text identifies the user from the event, since
   ;; there is no slash-command payload to carry user_id.
   (let ((posted '())
@@ -686,18 +688,18 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                (declare (ignore user-id initial)) t)))
       (bt:join-thread (sb::handle-message-event
                        (message-event "text" "/subscribe BW" "channel" "D1" "user" "U7")))
-      (ok (equal '(("U7" . "BW")) subscribed))
+      (expect (equal '(("U7" . "BW")) subscribed))
       ;; the reply goes back to the conversation the message came from
-      (ok (string= "D1" (car (first posted))))
-      (ok (search "Subscribed" (cdr (first posted))))
+      (expect (string= "D1" (car (first posted))))
+      (expect (search "Subscribed" (cdr (first posted))))
       ;; ... and says how far ahead the reminders come
-      (ok (search "30 minutes before each departure and each return BW is on"
-                  (cdr (first posted))))
+      (expect (search "30 minutes before each departure and each return BW is on"
+                      (cdr (first posted))))
       ;; ... and when the second, on a change of passengers, comes
-      (ok (search "again 5 minutes before it if the passengers have changed since. I'll also read \"me\" as BW"
-                  (cdr (first posted)))))))
+      (expect (search "again 5 minutes before it if the passengers have changed since. I'll also read \"me\" as BW"
+                      (cdr (first posted)))))))
 
-(deftest scheduler-tick-window
+(deftest scheduler-tick-window (:suite bot)
   ;; A leg is due from *REMINDER-LEAD-MINUTES* plus the minute between sweeps
   ;; until it leaves: with the lead at 30 minutes, 0 to 1860 seconds ahead.
   (let* ((trip (vb:make-trip :day "Monday" :vehicle :dgh :destination "SHMS"
@@ -720,52 +722,52 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                              (lambda (channel text) (push (cons channel text) posted))))
       ;; inside the window -> one DM to the subscriber
       (sb::scheduler-tick)
-      (ok (= 1 (length posted)))
-      (ok (string= "U1" (car (first posted))))
-      (ok (string= "reminder for BW" (cdr (first posted))))
+      (expect (= 1 (length posted)))
+      (expect (string= "U1" (car (first posted))))
+      (expect (string= "reminder for BW" (cdr (first posted))))
       ;; the same trip on the next tick is deduplicated
       (sb::scheduler-tick)
-      (ok (= 1 (length posted)))
+      (expect (= 1 (length posted)))
       ;; outside the window (too far ahead, or already departed) -> nothing
       (clrhash sb::*sent-reminders*)
       (setf dep-offset 1900)
       (sb::scheduler-tick)
-      (ok (= 1 (length posted)))
+      (expect (= 1 (length posted)))
       (setf dep-offset -10)
       (sb::scheduler-tick)
-      (ok (= 1 (length posted)))
+      (expect (= 1 (length posted)))
       ;; the window's far edge is inclusive
       (setf dep-offset 1855)
       (sb::scheduler-tick)
-      (ok (= 2 (length posted)))
+      (expect (= 2 (length posted)))
       ;; the lead is half an hour, not the five minutes it used to be: a
       ;; departure 20 minutes off is already due
       (clrhash sb::*sent-reminders*)
       (setf dep-offset 1200)
       (sb::scheduler-tick)
-      (ok (= 3 (length posted)))
+      (expect (= 3 (length posted)))
       ;; ... and it is whatever *REMINDER-LEAD-MINUTES* says
       (clrhash sb::*sent-reminders*)
       (let ((sb::*reminder-lead-minutes* 10))
         (sb::scheduler-tick)
-        (ok (= 3 (length posted)))
+        (expect (= 3 (length posted)))
         (setf dep-offset 650)
         (sb::scheduler-tick)
-        (ok (= 4 (length posted))))
+        (expect (= 4 (length posted))))
       ;; a trip without a parseable departure is skipped
       (clrhash sb::*sent-reminders*)
       (with-mocked-functions ((vb:trip-departure-universal-time (lambda (tr) (declare (ignore tr)) nil)))
         (let ((*error-output* (make-broadcast-stream)))
           (sb::scheduler-tick))
-        (ok (= 4 (length posted)))))
+        (expect (= 4 (length posted)))))
     ;; a failed read of the sheet is logged, not raised, and nobody is
     ;; reminded until a later sweep reads it
     (with-mocked-functions ((db:all-slack-subscriptions (lambda () '(("U1" . "BW"))))
                             (vb:todays-trips (lambda () (error "sheet unavailable"))))
       (let ((*error-output* (make-string-output-stream)))
-        (ok (progn (sb::scheduler-tick) t))
-        (ok (search "cannot read today's trips: sheet unavailable"
-                    (get-output-stream-string *error-output*)))))
+        (expect (progn (sb::scheduler-tick) t))
+        (expect (search "cannot read today's trips: sheet unavailable"
+                        (get-output-stream-string *error-output*)))))
     ;; an error for one subscription is logged, and the others are reminded
     (let ((posted '())
           (sb::*sent-reminders* (make-hash-table :test #'equal)))
@@ -779,12 +781,12 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                  (when (string= channel "U1") (error "Slack is down for U1"))
                                  (push (cons channel text) posted))))
         (let ((*error-output* (make-string-output-stream)))
-          (ok (progn (sb::scheduler-tick) t))
-          (ok (search "error for U1/BW: Slack is down for U1"
-                      (get-output-stream-string *error-output*)))
-          (ok (equal '("U2") (mapcar #'car posted))))))))
+          (expect (progn (sb::scheduler-tick) t))
+          (expect (search "error for U1/BW: Slack is down for U1"
+                          (get-output-stream-string *error-output*)))
+          (expect (equal '("U2") (mapcar #'car posted))))))))
 
-(deftest scheduler-tick-return-leg
+(deftest scheduler-tick-return-leg (:suite bot)
   ;; The return is reminded before the return time, apart from the
   ;; departure: the two legs of one trip are deduplicated separately.
   (let* ((trip (vb:make-trip :day "Thursday" :vehicle :dgh :destination "SHMS"
@@ -813,21 +815,21 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         ;; both legs in the window -> two DMs, the return one worded by
         ;; REMIND-RETURN and naming the vehicle to drive
         (sb::scheduler-tick)
-        (ok (= 2 (length posted)))
-        (ok (find "departure for BW" posted :key #'cdr :test #'string=))
-        (ok (find "BW is the driver of the DGH for the return from SHMS at 12 pm and DM, CG are passengers."
-                  posted :key #'cdr :test #'string=))
+        (expect (= 2 (length posted)))
+        (expect (find "departure for BW" posted :key #'cdr :test #'string=))
+        (expect (find "BW is the driver of the DGH for the return from SHMS at 12 pm and DM, CG are passengers."
+                      posted :key #'cdr :test #'string=))
         ;; neither leg repeats on the next tick
         (sb::scheduler-tick)
-        (ok (= 2 (length posted)))
+        (expect (= 2 (length posted)))
         ;; a return still far off waits, while a new day's departure goes out
         (clrhash sb::*sent-reminders*)
         (setf ret-offset 3600)
         (sb::scheduler-tick)
-        (ok (= 3 (length posted)))
-        (ok (string= "departure for BW" (cdr (first posted))))))))
+        (expect (= 3 (length posted)))
+        (expect (string= "departure for BW" (cdr (first posted))))))))
 
-(deftest scheduler-tick-passengers
+(deftest scheduler-tick-passengers (:suite bot)
   ;; Everyone subscribed who is on a leg, driving or riding, is sent the same
   ;; DM as its driver, the departure and the return alike.  Only the sheet
   ;; read is mocked, so the real lookups and wording run.
@@ -855,21 +857,21 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
       (let ((*error-output* (make-broadcast-stream)))
         ;; the driver and the passenger who subscribed get the same DM
         (sb::scheduler-tick)
-        (ok (equal (list (cons "U1" departure) (cons "U2" departure))
-                   (reverse posted)))
+        (expect (equal (list (cons "U1" departure) (cons "U2" departure))
+                       (reverse posted)))
         ;; ... once
         (sb::scheduler-tick)
-        (ok (= 2 (length posted)))
+        (expect (= 2 (length posted)))
         ;; the return is reminded to BW, who drives it back, and to DM, who
         ;; rides, with the same DM; ZZ, not on it, gets nothing
         (setf ret-offset 100)
         (sb::scheduler-tick)
         (let ((text "BW is the driver of the DGH for the return from SHMS at 12 pm and DM, CG are passengers."))
-          (ok (equal (list (cons "U1" text) (cons "U2" text))
-                     (reverse (subseq posted 0 2)))))
-        (ok (= 4 (length posted)))))))
+          (expect (equal (list (cons "U1" text) (cons "U2" text))
+                         (reverse (subseq posted 0 2)))))
+        (expect (= 4 (length posted)))))))
 
-(deftest scheduler-tick-passenger-under-a-gap
+(deftest scheduler-tick-passenger-under-a-gap (:suite bot)
   ;; Someone taken off today's DGH by clearing their cell left a blank row
   ;; between BW and JC; the sheet was read down to that row only, so JC had
   ;; no reminder.  Here the sheet itself is read, through the real parse.
@@ -899,10 +901,10 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                              (lambda (channel text) (push (cons channel text) posted))))
       (let ((*error-output* (make-broadcast-stream)))
         (sb::scheduler-tick)
-        (ok (equal '(("U5" . "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC is a passenger."))
-                   posted))))))
+        (expect (equal '(("U5" . "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC is a passenger."))
+                       posted))))))
 
-(deftest scheduler-tick-return-on-another-van
+(deftest scheduler-tick-return-on-another-van (:suite bot)
   ;; The sheet of Wednesday 2026-11-18: BW went out at 8:35 am on CG's LGH
   ;; trip, whose return CG drove at "*12:30 pm" without BW, and came back at
   ;; 4:55 pm on DM's LGH trip.  BW, riding, was not reminded of the 4:55
@@ -946,23 +948,23 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
           ;; 8:05: BW and CG are reminded of the morning departure, with
           ;; one read of the sheet for the three subscribers
           (sweep-at 8 5)
-          (ok (= 1 reads))
-          (ok (equal '("UBW" "UCG") (mapcar #'car (sent-since 0))))
+          (expect (= 1 reads))
+          (expect (equal '("UBW" "UCG") (mapcar #'car (sent-since 0))))
           ;; 12:00: CG, driving the marked 12:30 return, is reminded of it
           (sweep-at 12 0)
-          (ok (equal (list (cons "UCG" "CG is the driver of the LGH for the return from SHMS at *12:30 pm and JC is a passenger."))
-                     (sent-since 2)))
+          (expect (equal (list (cons "UCG" "CG is the driver of the LGH for the return from SHMS at *12:30 pm and JC is a passenger."))
+                         (sent-since 2)))
           ;; 2:05: DM's departure
           (sweep-at 14 5)
-          (ok (equal '("UDM") (mapcar #'car (sent-since 3))))
+          (expect (equal '("UDM") (mapcar #'car (sent-since 3))))
           ;; 4:25: the 4:55 return, to DM driving and to BW riding
           (sweep-at 16 25)
           (let ((text "DM is the driver of the LGH for the return from SHMS at 4:55 pm and BW is a passenger."))
-            (ok (equal (list (cons "UBW" text) (cons "UDM" text))
-                       (sent-since 4))))
-          (ok (= 6 (length posted))))))))
+            (expect (equal (list (cons "UBW" text) (cons "UDM" text))
+                           (sent-since 4))))
+          (expect (= 6 (length posted))))))))
 
-(deftest scheduler-tick-passenger-change
+(deftest scheduler-tick-passenger-change (:suite bot)
   ;; Five minutes before a leg leaves, everyone who was reminded of it is
   ;; alerted if its passengers have changed since, and nobody otherwise.
   ;; Only the sheet read, the clock and Slack are mocked.
@@ -1003,43 +1005,43 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                  (push (cons channel text) posted))))
         (let ((*error-output* (make-broadcast-stream)))
           ;; 8:05: the departure's reminder to the three on it
-          (ok (equal '("UBW" "UDM" "UCG") (mapcar #'car (sweep-at 8 5))))
+          (expect (equal '("UBW" "UDM" "UCG") (mapcar #'car (sweep-at 8 5))))
           ;; DM is taken off and GG put on; GG, on it now, is reminded
           (setf dgh (vb:make-trip :day "Thursday" :vehicle :dgh :destination "SHMS"
                                   :block-start-row 138
                                   :departure "8:35 am" :return-time "12 pm"
                                   :dep-passengers '("BW" "CG" "GG")
                                   :ret-passengers '("BW" "DM" "CG")))
-          (ok (equal '("UGG") (mapcar #'car (sweep-at 8 20))))
+          (expect (equal '("UGG") (mapcar #'car (sweep-at 8 20))))
           ;; seven minutes ahead is not yet the alert's time
-          (ok (null (sweep-at 8 28)))
+          (expect (null (sweep-at 8 28)))
           ;; five minutes ahead: the three reminded with DM on it are alerted,
           ;; DM too; GG, whose reminder already had them as they are, is not.
           ;; A post that fails is tried again on the next sweep.
           (setf failing "UBW")
           (let ((text "Passengers changed since your reminder: GG added; DM removed. BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and CG, GG are passengers."))
-            (ok (equal (list (cons "UDM" text) (cons "UCG" text)) (sweep-at 8 30)))
-            (ok (equal (list (cons "UBW" text)) (sweep-at 8 31))))
-          (ok (null (sweep-at 8 32)))
+            (expect (equal (list (cons "UDM" text) (cons "UCG" text)) (sweep-at 8 30)))
+            (expect (equal (list (cons "UBW" text)) (sweep-at 8 31))))
+          (expect (null (sweep-at 8 32)))
           ;; 9:30: JC's departure; then the whole trip is cleared from the
           ;; sheet, and JC is told at its old time that nobody is on it
-          (ok (equal '("UJC") (mapcar #'car (sweep-at 9 30))))
+          (expect (equal '("UJC") (mapcar #'car (sweep-at 9 30))))
           (setf chevy (vb:make-trip :day "Thursday" :vehicle :chevy :block-start-row 138))
-          (ok (null (sweep-at 9 50)))
-          (ok (equal (list (cons "UJC" "Passengers changed since your reminder: JC removed. Nobody is on the trip in the Chevy to SHMS departing at 10 am now."))
-                     (sweep-at 9 55)))
+          (expect (null (sweep-at 9 50)))
+          (expect (equal (list (cons "UJC" "Passengers changed since your reminder: JC removed. Nobody is on the trip in the Chevy to SHMS departing at 10 am now."))
+                         (sweep-at 9 55)))
           ;; 11:30: the return's reminder; unchanged at 11:55, so no alert,
           ;; and a change after that sweep is not alerted either
-          (ok (equal '("UBW" "UDM" "UCG") (mapcar #'car (sweep-at 11 30))))
-          (ok (null (sweep-at 11 55)))
+          (expect (equal '("UBW" "UDM" "UCG") (mapcar #'car (sweep-at 11 30))))
+          (expect (null (sweep-at 11 55)))
           (setf dgh (vb:make-trip :day "Thursday" :vehicle :dgh :destination "SHMS"
                                   :block-start-row 138
                                   :departure "8:35 am" :return-time "12 pm"
                                   :dep-passengers '("BW" "CG" "GG")
                                   :ret-passengers '("DM" "BW" "CG")))
-          (ok (null (sweep-at 11 57))))))))
+          (expect (null (sweep-at 11 57))))))))
 
-(deftest scheduler-tick-unreadable-time
+(deftest scheduler-tick-unreadable-time (:suite bot)
   ;; A leg whose time cannot be read can be reminded to nobody; that is
   ;; logged, once a day however many subscribers are on it, and the leg
   ;; whose time can be read is still reminded.
@@ -1065,19 +1067,19 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         (let ((lines (remove-if-not (lambda (line) (search "cannot read" line))
                                     (uiop:split-string (get-output-stream-string log)
                                                        :separator '(#\Newline)))))
-          (ok (equal '("slack scheduler: cannot read the return time \"after class\" of the DGH trip at row 138 of Nov 16-22; no subscriber on it is reminded")
-                     lines))))
-      (ok (equal '("U1" "U2") (reverse (mapcar #'car posted)))))))
+          (expect (equal '("slack scheduler: cannot read the return time \"after class\" of the DGH trip at row 138 of Nov 16-22; no subscriber on it is reminded")
+                         lines))))
+      (expect (equal '("U1" "U2") (reverse (mapcar #'car posted)))))))
 
-(deftest reminder-key-shape
+(deftest reminder-key-shape (:suite bot)
   (let ((a (vb:make-trip :vehicle :dgh :block-start-row 3))
         (b (vb:make-trip :vehicle :lgh :block-start-row 3))
         (c (vb:make-trip :vehicle :dgh :block-start-row 18)))
-    (ok (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" a)))
-    (ng (equal (sb::reminder-key "U1" a) (sb::reminder-key "U2" a)))
-    (ng (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" b)))
-    (ng (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" c)))
-    (ok (= (sb::today-date-key) (fourth (sb::reminder-key "U1" a))))))
+    (expect (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" a)))
+    (expect (not (equal (sb::reminder-key "U1" a) (sb::reminder-key "U2" a))))
+    (expect (not (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" b))))
+    (expect (not (equal (sb::reminder-key "U1" a) (sb::reminder-key "U1" c))))
+    (expect (= (sb::today-date-key) (fourth (sb::reminder-key "U1" a))))))
 
 ;;; --- Sender identity: who "me" is ---------------------------------------
 ;;;
@@ -1087,61 +1089,61 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
 ;;; and from the Slack profile otherwise; a guess is announced in the reply
 ;;; and never persisted.
 
-(deftest derive-initials-from-a-name
+(deftest derive-initials-from-a-name (:suite bot)
   ;; The cases this was built for: three-letter initials that include a title.
-  (ok (string= "DMM" (sb::derive-initials "Deacon Matt Marin")))
-  (ok (string= "FBM" (sb::derive-initials "Fr Bob Marin")))
-  (ok (string= "CG"  (sb::derive-initials "Cassian Gray")))
+  (expect (string= "DMM" (sb::derive-initials "Deacon Matt Marin")))
+  (expect (string= "FBM" (sb::derive-initials "Fr Bob Marin")))
+  (expect (string= "CG"  (sb::derive-initials "Cassian Gray")))
   ;; Punctuation between the parts is ignored, so "Ben H. W." still yields
   ;; three letters -- wrong for someone who signs BW, which is exactly why a
   ;; derived guess is announced rather than stored.
-  (ok (string= "BHW" (sb::derive-initials "Ben H. W.")))
+  (expect (string= "BHW" (sb::derive-initials "Ben H. W.")))
   ;; A display name that is already initials is taken as it stands.
-  (ok (string= "DMM" (sb::derive-initials "dmm")))
-  (ok (string= "DMM" (sb::derive-initials "DMM")))
-  (ok (string= "CG"  (sb::derive-initials "  CG  ")))
+  (expect (string= "DMM" (sb::derive-initials "dmm")))
+  (expect (string= "DMM" (sb::derive-initials "DMM")))
+  (expect (string= "CG"  (sb::derive-initials "  CG  ")))
   ;; Pronouns and status markers are not part of a name.
-  (ok (string= "MM"  (sb::derive-initials "Matt Marin (he/him)")))
+  (expect (string= "MM"  (sb::derive-initials "Matt Marin (he/him)")))
   ;; Anything that would not produce 2-3 letters is refused rather than
   ;; guessed at; the caller then asks for /iam.
-  (ng (sb::derive-initials "Madonna"))
-  (ng (sb::derive-initials "Juan Carlos de la Cruz Smith"))
-  (ng (sb::derive-initials ""))
-  (ng (sb::derive-initials nil))
+  (expect (not (sb::derive-initials "Madonna")))
+  (expect (not (sb::derive-initials "Juan Carlos de la Cruz Smith")))
+  (expect (not (sb::derive-initials "")))
+  (expect (not (sb::derive-initials nil)))
   ;; Accented letters are letters.  Splitting on [A-Za-z] instead cut
   ;; "Garcia"-with-an-accent in two and turned a two-word name into a
   ;; well-formed but wrong three-letter guess, which is the one failure
   ;; nothing downstream could have caught.  This workspace really does hold a
   ;; "Marin" spelled with an accent.
-  (ok (string= "JG"  (sb::derive-initials "Jose Garcia")))
-  (ok (string= "JG"  (sb::derive-initials (format nil "Jos~c Garc~ca" #\LATIN_SMALL_LETTER_E_WITH_ACUTE
-                                                  #\LATIN_SMALL_LETTER_I_WITH_ACUTE))))
-  (ok (string= "MMC" (sb::derive-initials (format nil "Matt Mar~cn, CC"
-                                                  #\LATIN_SMALL_LETTER_I_WITH_ACUTE))))
+  (expect (string= "JG"  (sb::derive-initials "Jose Garcia")))
+  (expect (string= "JG"  (sb::derive-initials (format nil "Jos~c Garc~ca" #\LATIN_SMALL_LETTER_E_WITH_ACUTE
+                                                      #\LATIN_SMALL_LETTER_I_WITH_ACUTE))))
+  (expect (string= "MMC" (sb::derive-initials (format nil "Matt Mar~cn, CC"
+                                                      #\LATIN_SMALL_LETTER_I_WITH_ACUTE))))
   ;; ...but an initial the sheet could not hold is no guess at all: both
   ;; readers of an initial require plain A-Z, so a name yielding one outside
   ;; that shape asks for /iam rather than producing a passenger nothing will
   ;; recognise.
-  (ng (sb::derive-initials (format nil "Fr. ~ctienne Dubois"
-                                   #\LATIN_CAPITAL_LETTER_E_WITH_ACUTE))))
+  (expect (not (sb::derive-initials (format nil "Fr. ~ctienne Dubois"
+                                            #\LATIN_CAPITAL_LETTER_E_WITH_ACUTE)))))
 
-(deftest parse-initial-argument-is-strict
+(deftest parse-initial-argument-is-strict (:suite bot)
   ;; A lone word is accepted in any case, so a phone that eats capitals still
   ;; registers someone.
-  (ok (string= "DMM" (sb::parse-initial-argument "dmm")))
-  (ok (string= "DMM" (sb::parse-initial-argument "  DMM ")))
-  (ok (string= "CG"  (sb::parse-initial-argument "cg")))
+  (expect (string= "DMM" (sb::parse-initial-argument "dmm")))
+  (expect (string= "DMM" (sb::parse-initial-argument "  DMM ")))
+  (expect (string= "CG"  (sb::parse-initial-argument "cg")))
   ;; A lone word of the wrong length is refused outright rather than trimmed
   ;; to its first three letters, which would have registered DMM for DMMM.
-  (ng (sb::parse-initial-argument "DMMM"))
-  (ng (sb::parse-initial-argument "toolongname"))
-  (ng (sb::parse-initial-argument "x"))
-  (ng (sb::parse-initial-argument ""))
-  (ng (sb::parse-initial-argument nil))
+  (expect (not (sb::parse-initial-argument "DMMM")))
+  (expect (not (sb::parse-initial-argument "toolongname")))
+  (expect (not (sb::parse-initial-argument "x")))
+  (expect (not (sb::parse-initial-argument "")))
+  (expect (not (sb::parse-initial-argument nil)))
   ;; A sentence still falls back to scanning for an uppercase run.
-  (ok (string= "BW" (sb::parse-initial-argument "my initials are BW"))))
+  (expect (string= "BW" (sb::parse-initial-argument "my initials are BW"))))
 
-(deftest sender-initials-prefers-registration
+(deftest sender-initials-prefers-registration (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid)
@@ -1150,30 +1152,30 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         ;; With nothing registered, the Slack profile is the source, and the
         ;; name it came from is returned so the reply can show its working.
         (multiple-value-bind (initial source name) (sb::sender-initials +test-user-id+)
-          (ok (string= "DMM" initial))
-          (ok (eq :derived source))
-          (ok (string= "Deacon Matt Marin" name)))
+          (expect (string= "DMM" initial))
+          (expect (eq :derived source))
+          (expect (string= "Deacon Matt Marin" name)))
         ;; A registration wins over the guess, and reports no name.
         (db:add-slack-identity +test-user-id+ "FBM")
         (multiple-value-bind (initial source name) (sb::sender-initials +test-user-id+)
-          (ok (string= "FBM" initial))
-          (ok (eq :registered source))
-          (ng name))))
+          (expect (string= "FBM" initial))
+          (expect (eq :registered source))
+          (expect (not name)))))
   ;; No user at all (a payload without user_id) resolves to nobody.
-  (ng (sb::sender-initials nil)))
+  (expect (not (sb::sender-initials nil))))
 
-(deftest sender-initials-when-nothing-works
+(deftest sender-initials-when-nothing-works (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid) (declare (ignore uid)) (values nil "Madonna"))))
-        (ng (sb::sender-initials +test-user-id+)))
+        (expect (not (sb::sender-initials +test-user-id+))))
     ;; A users.info that fails outright (no scope, network down) is not an
     ;; error, just an unknown sender.
     (with-mocked-functions ((sb::slack-user-names
                              (lambda (uid) (declare (ignore uid)) (values nil nil))))
-      (ng (sb::sender-initials +test-user-id+)))))
+      (expect (not (sb::sender-initials +test-user-id+))))))
 
-(deftest resolve-sender-rewrites-and-announces
+(deftest resolve-sender-rewrites-and-announces (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid)
@@ -1183,38 +1185,38 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         (db:add-slack-identity +test-user-id+ "DMM")
         (multiple-value-bind (text notice)
             (sb::resolve-sender "book me a van to the pool" +test-user-id+)
-          (ok (string= "book DMM a van to the pool" text))
-          (ng notice))
+          (expect (string= "book DMM a van to the pool" text))
+          (expect (not notice)))
         ;; Derived: rewritten, but the reply must say where the name came from.
         (db:remove-slack-identity +test-user-id+)
         (multiple-value-bind (text notice)
             (sb::resolve-sender "book me a van to the pool" +test-user-id+)
-          (ok (string= "book DMM a van to the pool" text))
-          (ok notice)
-          (ok (search "DMM" notice))
-          (ok (search "Deacon Matt Marin" notice))
-          (ok (search "/iam" notice)))
+          (expect (string= "book DMM a van to the pool" text))
+          (expect notice)
+          (expect (search "DMM" notice))
+          (expect (search "Deacon Matt Marin" notice))
+          (expect (search "/iam" notice)))
         ;; A message that names nobody is returned untouched, and must not
         ;; cost a lookup: SLACK-USER-NAMES is mocked to fail the test if hit.
         (with-mocked-functions ((sb::slack-user-names
                                  (lambda (uid)
                                    (declare (ignore uid))
-                                   (fail "users.info called for a message with no \"me\"")
+                                   (expect nil "users.info called for a message with no \"me\"")
                                    (values nil nil))))
           (multiple-value-bind (text notice)
               (sb::resolve-sender "book a van for CG and DMM" +test-user-id+)
-            (ok (string= "book a van for CG and DMM" text))
-            (ng notice))))))
+            (expect (string= "book a van for CG and DMM" text))
+            (expect (not notice)))))))
 
-(deftest resolve-sender-gives-up-on-an-unknown-sender
+(deftest resolve-sender-gives-up-on-an-unknown-sender (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid) (declare (ignore uid)) (values nil "Madonna"))))
         ;; NIL, not the original text: the caller must refuse rather than let
         ;; a message with an unresolved "me" reach the sheet.
-        (ng (sb::resolve-sender "book me a van to the pool" +test-user-id+)))))
+        (expect (not (sb::resolve-sender "book me a van to the pool" +test-user-id+))))))
 
-(deftest cmd-iam-registers-and-reports
+(deftest cmd-iam-registers-and-reports (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid)
@@ -1222,39 +1224,39 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                  (values nil "Deacon Matt Marin"))))
         ;; Bare /iam before registering offers the guess to confirm.
         (let ((reply (sb::cmd-iam (make-params "user_id" +test-user-id+ "text" ""))))
-          (ok (search "not registered" reply))
-          (ok (search "DMM" reply)))
+          (expect (search "not registered" reply))
+          (expect (search "DMM" reply)))
         ;; Registering, in lower case.
         (let ((reply (sb::cmd-iam (make-params "user_id" +test-user-id+ "text" "fbm"))))
-          (ok (search "FBM" reply)))
-        (ok (string= "FBM" (db:initial-of (db:find-slack-identity +test-user-id+))))
+          (expect (search "FBM" reply)))
+        (expect (string= "FBM" (db:initial-of (db:find-slack-identity +test-user-id+))))
         ;; Bare /iam afterwards reports the registration.
         (let ((reply (sb::cmd-iam (make-params "user_id" +test-user-id+ "text" ""))))
-          (ok (search "registered as" reply))
-          (ok (search "FBM" reply)))
+          (expect (search "registered as" reply))
+          (expect (search "FBM" reply)))
         ;; Re-registering replaces.
         (sb::cmd-iam (make-params "user_id" +test-user-id+ "text" "DMM"))
-        (ok (string= "DMM" (db:initial-of (db:find-slack-identity +test-user-id+))))
+        (expect (string= "DMM" (db:initial-of (db:find-slack-identity +test-user-id+))))
         ;; Junk is refused with usage rather than truncated.
         (let ((reply (sb::cmd-iam (make-params "user_id" +test-user-id+ "text" "DMMM"))))
-          (ok (search "Usage" reply)))
-        (ok (string= "DMM" (db:initial-of (db:find-slack-identity +test-user-id+))))))
-  (ok (search "Slack user" (sb::cmd-iam (make-params "text" "DMM")))))
+          (expect (search "Usage" reply)))
+        (expect (string= "DMM" (db:initial-of (db:find-slack-identity +test-user-id+))))))
+  (expect (search "Slack user" (sb::cmd-iam (make-params "text" "DMM")))))
 
-(deftest subscribing-registers-an-identity-that-outlives-it
+(deftest subscribing-registers-an-identity-that-outlives-it (:suite bot)
   (with-temp-database
       ;; /subscribe says who you are as well as asking for reminders, so
       ;; nobody has to register twice.
       (sb::cmd-subscribe (make-params "user_id" +test-user-id+ "text" "CG"))
-    (ok (string= "CG" (db:initial-of (db:find-slack-identity +test-user-id+))))
+    (expect (string= "CG" (db:initial-of (db:find-slack-identity +test-user-id+))))
     ;; ...and /unsubscribe gives up the reminders only.  Losing the identity
     ;; here would silently break "book me a van" for anyone who stops their
     ;; DMs, which is why the two are separate vertices.
     (sb::cmd-unsubscribe (make-params "user_id" +test-user-id+))
-    (ng (db:find-slack-subscription +test-user-id+))
-    (ok (string= "CG" (db:initial-of (db:find-slack-identity +test-user-id+))))))
+    (expect (not (db:find-slack-subscription +test-user-id+)))
+    (expect (string= "CG" (db:initial-of (db:find-slack-identity +test-user-id+))))))
 
-(deftest run-request-resolves-me-end-to-end
+(deftest run-request-resolves-me-end-to-end (:suite bot)
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
                                (lambda (uid)
@@ -1265,15 +1267,15 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         ;; Registered: the booking runs on the rewritten sentence, and the
         ;; reply is the handler's alone.
         (db:add-slack-identity +test-user-id+ "DMM")
-        (ok (string= "book DMM a van to the pool"
-                     (sb::run-request "book me a van to the pool" :user-id +test-user-id+)))
+        (expect (string= "book DMM a van to the pool"
+                         (sb::run-request "book me a van to the pool" :user-id +test-user-id+)))
         ;; Derived: same booking, with the notice posted above it.
         (db:remove-slack-identity +test-user-id+)
         (let ((reply (sb::run-request "book me a van to the pool"
                                       :user-id +test-user-id+)))
-          (ok (listp reply))
-          (ok (search "DMM" (first reply)))
-          (ok (string= "book DMM a van to the pool" (second reply))))))
+          (expect (listp reply))
+          (expect (search "DMM" (first reply)))
+          (expect (string= "book DMM a van to the pool" (second reply))))))
   ;; Unknown sender: the reply asks for /iam and the booking never runs.
   (with-temp-database
       (with-mocked-functions ((sb::slack-user-names
@@ -1281,11 +1283,11 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                               (sb::propose-reply
                                (lambda (text user-id)
                                  (declare (ignore text user-id))
-                                 (fail "a booking ran for an unidentified sender"))))
+                                 (expect nil "a booking ran for an unidentified sender"))))
         (let ((reply (sb::run-request "book me a van to the pool"
                                       :user-id +test-user-id+)))
-          (ok (search "/iam" reply))
-          (ok (search "initials" reply))))))
+          (expect (search "/iam" reply))
+          (expect (search "initials" reply))))))
 
 ;;; --- Booking confirmation ---
 
@@ -1327,86 +1329,86 @@ nothing held for anyone beforehand."
 (defun book-as (user-id text)
   (sb::cmd-book (make-params "text" text "user_id" user-id)))
 
-(deftest answer-words
+(deftest answer-words (:suite bot)
   (dolist (yes '("y" "Y" "yes" "Yes!" "YES."))
-    (ok (eq :yes (sb::answer-word yes)) yes))
+    (expect (eq :yes (sb::answer-word yes)) yes))
   (dolist (no '("n" "no" "No." "cancel"))
-    (ok (eq :no (sb::answer-word no)) no))
+    (expect (eq :no (sb::answer-word no)) no))
   (multiple-value-bind (answer change) (sb::answer-word "Edit: take the LGH")
-    (ok (eq :edit answer))
-    (ok (string= "take the LGH" change)))
-  (ok (equal '(:edit "") (multiple-value-list (sb::answer-word "edit"))))
+    (expect (eq :edit answer))
+    (expect (string= "take the LGH" change)))
+  (expect (equal '(:edit "") (multiple-value-list (sb::answer-word "edit"))))
   ;; a yes or a no has to stand alone, and "edit" has to be a word
   (dolist (other '("no van needed after all" "yesterday" "editor" "y not" "" "BW to the pool"))
-    (ng (sb::answer-word other) other)))
+    (expect (not (sb::answer-word other)) other)))
 
-(deftest booking-is-confirmed-before-it-is-written
+(deftest booking-is-confirmed-before-it-is-written (:suite bot)
   (let ((commits '()))
     (with-booking-mocks (:commits commits)
       ;; the reply is the day as booked, then the trip, then how to answer
       (let ((reply (book-as "U1" "BW to the dentist on April 9 11 to noon")))
-        (ok (listp reply))
-        (ok (search "Booked on *Thursday April 9* so far" (first reply)))
-        (ok (search "SHMS" (first reply)))
+        (expect (listp reply))
+        (expect (search "Booked on *Thursday April 9* so far" (first reply)))
+        (expect (search "SHMS" (first reply)))
         ;; as /view lists a day, which reads on a phone: no code fences
-        (ok (search "• *" (first reply)))
-        (ng (search "```" (first reply)))
+        (expect (search "• *" (first reply)))
+        (expect (not (search "```" (first reply))))
         (let ((last (car (last reply))))
-          (ok (search "I'd book this trip" last))
-          (ok (search "Dentist" last))
-          (ok (search "11:00 am" last))
-          (ok (search "`y`" last))
-          (ok (search "`edit`" last))
-          (ok (search "15 minutes" last))
+          (expect (search "I'd book this trip" last))
+          (expect (search "Dentist" last))
+          (expect (search "11:00 am" last))
+          (expect (search "`y`" last))
+          (expect (search "`edit`" last))
+          (expect (search "15 minutes" last))
           ;; the way to answer is the last thing read
-          (ok (uiop:string-suffix-p last sb::+answer-reminder+))
-          (ng (search "replaces" last))
-          (ng (search "can't read" last))))
-      (ok (equal '() commits))
-      (ok (sb::held-booking "U1"))
+          (expect (uiop:string-suffix-p last sb::+answer-reminder+))
+          (expect (not (search "replaces" last)))
+          (expect (not (search "can't read" last)))))
+      (expect (equal '() commits))
+      (expect (sb::held-booking "U1"))
       ;; another user's yes is not this booking's
-      (ok (search "no booking waiting" (book-as "U2" "y")))
-      (ok (equal '() commits))
+      (expect (search "no booking waiting" (book-as "U2" "y")))
+      (expect (equal '() commits))
       ;; yes writes it, once
-      (ok (search "Created LGH booking" (book-as "U1" "y")))
-      (ok (= 1 (length commits)))
-      (ng (sb::held-booking "U1"))
-      (ok (search "no booking waiting" (book-as "U1" "yes")))
-      (ok (= 1 (length commits))))))
+      (expect (search "Created LGH booking" (book-as "U1" "y")))
+      (expect (= 1 (length commits)))
+      (expect (not (sb::held-booking "U1")))
+      (expect (search "no booking waiting" (book-as "U1" "yes")))
+      (expect (= 1 (length commits))))))
 
-(deftest booking-answers-no-replace-and-expiry
+(deftest booking-answers-no-replace-and-expiry (:suite bot)
   (let ((commits '()))
     (with-booking-mocks (:commits commits)
       (book-as "U1" "BW to the dentist on April 9 11 to noon")
-      (ok (search "Cancelled" (book-as "U1" "n")))
-      (ng (sb::held-booking "U1"))
+      (expect (search "Cancelled" (book-as "U1" "n")))
+      (expect (not (sb::held-booking "U1")))
       ;; a new /book takes the place of one still waiting, and says so
       (book-as "U1" "BW to the dentist on April 9 11 to noon")
-      (ok (search "replaces the booking you had waiting"
-                  (car (last (book-as "U1" "BW to the pool on April 9 11 to noon")))))
+      (expect (search "replaces the booking you had waiting"
+                      (car (last (book-as "U1" "BW to the pool on April 9 11 to noon")))))
       ;; a booking past its time is dropped, whatever the answer
       (setf (sb::pending-booking-expires (sb::held-booking "U1"))
             (- (get-universal-time) 1))
-      (ok (search "waited more than 15 minutes" (book-as "U1" "y")))
-      (ng (sb::held-booking "U1"))
+      (expect (search "waited more than 15 minutes" (book-as "U1" "y")))
+      (expect (not (sb::held-booking "U1")))
       (book-as "U1" "BW to the dentist on April 9 11 to noon")
       (setf (sb::pending-booking-expires (sb::held-booking "U1"))
             (- (get-universal-time) 1))
-      (ok (search "waited more than 15 minutes" (book-as "U1" "edit Friday")))
-      (ok (equal '() commits))))
+      (expect (search "waited more than 15 minutes" (book-as "U1" "edit Friday")))
+      (expect (equal '() commits))))
   ;; times that are not a window are flagged before the yes
   (let ((commits '()))
     (with-booking-mocks (:proposal (sample-proposal :dep "7:00 pm" :ret "10:00 am")
                          :commits commits)
-      (ok (search "can't read this trip's times"
-                  (car (last (book-as "U1" "BW to the dentist on April 9 7pm back at 10am"))))))))
+      (expect (search "can't read this trip's times"
+                      (car (last (book-as "U1" "BW to the dentist on April 9 7pm back at 10am"))))))))
 
-(deftest booking-proposes-nothing-it-cannot-make
+(deftest booking-proposes-nothing-it-cannot-make (:suite bot)
   (let ((commits '()))
     (with-booking-mocks (:proposal (progn (format t "No vehicle is free on Thursday April 9~%") nil)
                          :commits commits)
-      (ok (search "No vehicle is free" (book-as "U1" "BW to the dentist on April 9 11 to noon")))
-      (ng (sb::held-booking "U1"))))
+      (expect (search "No vehicle is free" (book-as "U1" "BW to the dentist on April 9 11 to noon")))
+      (expect (not (sb::held-booking "U1")))))
   ;; a yes the sheet no longer allows writes nothing, and says to try again
   (let ((commits '()))
     (with-booking-mocks (:commits commits)
@@ -1417,11 +1419,11 @@ nothing held for anyone beforehand."
                                  nil)))
         (book-as "U1" "BW to the dentist on April 9 11 to noon")
         (let ((reply (book-as "U1" "y")))
-          (ok (search "while this request was being handled" reply))
-          (ok (search "Send the `/book` request again" reply)))
-        (ng (sb::held-booking "U1"))))))
+          (expect (search "while this request was being handled" reply))
+          (expect (search "Send the `/book` request again" reply)))
+        (expect (not (sb::held-booking "U1")))))))
 
-(deftest booking-edits
+(deftest booking-edits (:suite bot)
   (let ((commits '())
         (revised (sample-proposal :vehicle :chevy)))
     (with-booking-mocks (:commits commits)
@@ -1435,21 +1437,21 @@ nothing held for anyone beforehand."
                                    (setf asked (list proposal text))
                                    (values revised '(:vehicle)))))
           (let ((reply (book-as "U1" "edit take the Chevy")))
-            (ok (eq original (first asked)))
-            (ok (string= "take the Chevy" (second asked)))
-            (ok (search "Booked on *Thursday April 9* so far" (first reply)))
-            (ok (search "CHEVY" (car (last reply))))
-            (ng (search "replaces" (car (last reply)))))
-          (ok (eq revised (sb::pending-booking-proposal (sb::held-booking "U1")))))
+            (expect (eq original (first asked)))
+            (expect (string= "take the Chevy" (second asked)))
+            (expect (search "Booked on *Thursday April 9* so far" (first reply)))
+            (expect (search "CHEVY" (car (last reply))))
+            (expect (not (search "replaces" (car (last reply))))))
+          (expect (eq revised (sb::pending-booking-proposal (sb::held-booking "U1")))))
         ;; words that change nothing leave the booking waiting
         (with-mocked-functions ((vb:revise-proposal
                                  (lambda (proposal text &key registered-initials)
                                    (declare (ignore proposal text registered-initials))
                                    (values nil nil))))
           (let ((reply (book-as "U1" "edit please")))
-            (ok (search "couldn't find anything to change in \"please\"" reply))
-            (ok (search "still waiting" reply))
-            (ok (uiop:string-suffix-p reply sb::+answer-reminder+))))
+            (expect (search "couldn't find anything to change in \"please\"" reply))
+            (expect (search "still waiting" reply))
+            (expect (uiop:string-suffix-p reply sb::+answer-reminder+))))
         ;; a change that cannot be booked says why and leaves it waiting
         (with-mocked-functions ((vb:revise-proposal
                                  (lambda (proposal text &key registered-initials)
@@ -1457,8 +1459,8 @@ nothing held for anyone beforehand."
                                    (format t "No vehicle is free on Thursday April 9~%")
                                    (values nil '(:vehicle)))))
           (let ((reply (book-as "U1" "edit take the DGH")))
-            (ok (search "No vehicle is free" reply))
-            (ok (search "still waiting" reply))))
+            (expect (search "No vehicle is free" reply))
+            (expect (search "still waiting" reply))))
         ;; a change that turns a join into a new booking asks for the times
         (with-mocked-functions ((vb:revise-proposal
                                  (lambda (proposal text &key registered-initials)
@@ -1467,16 +1469,16 @@ nothing held for anyone beforehand."
                                           :missing '(:dep-time :ret-time)
                                           :preamble "No existing trip to SHMS on Friday to join."))))
           (let ((reply (book-as "U1" "edit Friday")))
-            (ok (search "No existing trip to SHMS" reply))
-            (ok (search "the departure time and the return time" reply))
-            (ok (search "still waiting" reply))))
-        (ok (search "What should I change?" (book-as "U1" "edit")))
-        (ok (eq revised (sb::pending-booking-proposal (sb::held-booking "U1"))))
+            (expect (search "No existing trip to SHMS" reply))
+            (expect (search "the departure time and the return time" reply))
+            (expect (search "still waiting" reply))))
+        (expect (search "What should I change?" (book-as "U1" "edit")))
+        (expect (eq revised (sb::pending-booking-proposal (sb::held-booking "U1"))))
         ;; and the yes writes the edited booking
         (book-as "U1" "y")
-        (ok (equal (list revised) commits))))))
+        (expect (equal (list revised) commits))))))
 
-(deftest booking-answers-as-messages
+(deftest booking-answers-as-messages (:suite bot)
   ;; A plain `y` reaches the booking held for its sender; with nothing held
   ;; it is told so, rather than pointed at the commands.
   (let ((commits '())
@@ -1486,11 +1488,11 @@ nothing held for anyone beforehand."
                                (lambda (channel text) (push (cons channel text) posted))))
         (bt:join-thread (sb::handle-message-event
                          (message-event "text" "yes" "channel" "D1" "user" "U1")))
-        (ok (search "no booking waiting" (cdr (first posted))))
+        (expect (search "no booking waiting" (cdr (first posted))))
         (book-as "U1" "BW to the dentist on April 9 11 to noon")
         (setf posted '())
         (bt:join-thread (sb::handle-message-event
                          (message-event "text" "<@U9> Y" "channel" "D1" "user" "U1")))
-        (ok (= 1 (length commits)))
-        (ok (string= "D1" (car (first posted))))
-        (ok (search "Created LGH booking" (cdr (first posted))))))))
+        (expect (= 1 (length commits)))
+        (expect (string= "D1" (car (first posted))))
+        (expect (search "Created LGH booking" (cdr (first posted))))))))

@@ -59,7 +59,7 @@ from `$SSL_CERT_FILE`, else `$SSL_CERT_DIR`. `store.lisp` is the
 graph-db plumbing the stores share (one system directory per process). A
 vertex is found by its key through a unique constraint, read with
 `graph-db:unique-lookup`: a `:unique` slot, or `def-unique` for a key of two
-slots or more (graph-db 5.1.0 cannot read a one-slot `def-unique`).
+slots or more (graph-db 5.3.0 still cannot read a one-slot `def-unique`).
 `open-store` rebuilds their indexes, as graph-db's open builds no `:unique`
 missing from a store's `unique-indexes.dat` (one added later, or dropped by
 a rollback's older build); that reads the whole store, so the read-only
@@ -103,10 +103,31 @@ Packages `:use` only `common-lisp`; everything else comes in through
 `:import-from` or `:local-nicknames`. A Coalton package `:use`s `coalton` and
 `coalton-prelude` instead, and names no variable after a constructor (the
 reader folds case: a variable `note` hides the constructor `Note`). Tests are
-Rove, under `src/tests/` mirroring `src/`; `src/tests/fuzz.lisp` checks
-properties of what reads outside input (request paths, Slack's requests,
-websocket frames and messages, bookings, song texts, a room's keys, the
-presenter's store) on random inputs from fixed seeds.
+cl-falsify (`thephoeron/cl-falsify`; its API is in `docs/` of the checkout
+`~/cl-falsify`), under `src/tests/` mirroring `src/`: each package defines a
+suite named after its last component (`bhw/tests/slack-bot/nlp::nlp`), every
+`deftest` names it with `:suite`, and `bhw/tests`'s test-op runs them all
+through `cl-falsify:test-system` with a fixed seed, failing on any test not
+corroborated or skipped. Expectations are `expect` (`(expect (not x))` for a
+negation), `expect-equal`, `expect-signals` and `expect-no-signal`; a group of
+expectations is marked by a comment, not a form. A property is a test of many
+`:trials`, each drawing its inputs with `with-factors` from cl-falsify's
+generators or `bhw/tests/test-utils:generator` (whose body draws with `below`,
+`chance` and `pick` from the trial's seed: never `random`), with `:evidence
+(:max-failure-rate r)` as many trials as `(cl-falsify:trials-needed r)` asks.
+A small domain covered whole, or a table of cases, is a `defexperiment`, a
+verdict per point (keep designs to a few thousand points: each costs about
+0.5 ms; loop over a larger domain inside a point and record the inputs that
+differ). Set-up shared by a test's trials goes in an experiment's
+`:before-experiment`/`:after-experiment`, as a fixture runs around each
+trial; the bible's tests open its store in a fixture (`bible-store`, once per
+test, unless the hooks opened it) and skip (`skip-trial`) without it. A
+failing trial replays alone (`cl-falsify:replay-trial`), and
+`cl-falsify:reduce-trial` cuts a failing string or list factor down.
+`src/tests/fuzz.lisp` checks properties of what reads outside input (request
+paths, Slack's requests, websocket frames and messages, bookings, song texts,
+a room's keys, the presenter's store) on such random inputs; its sub-suites
+run alone (`(cl-falsify:run 'bhw/tests/fuzz::songs)`).
 
 ## Commands
 
@@ -150,11 +171,12 @@ Use cl-mcp for:
   `slack-bot/van-booking.lisp` whole.
 - **Finding a definition or its callers**: `clgrep-search` returns the
   enclosing form's signature, so a hit needs no second read for context.
-- **One test package**: `run-tests` with system
-  `bhw/tests/<path>` (e.g. `bhw/tests/slack-bot/nlp`)
-  gives per-test results. When a failure is not inside a `testing` block it
-  dies with "The function NIL is undefined"; then use `repl-eval`
-  `(rove:run :bhw/tests/<path> :style :dot)` for the report.
+- **One test package**: `load-system` `bhw/tests/<path>` (e.g.
+  `bhw/tests/slack-bot/nlp`), then `repl-eval`
+  `(cl-falsify:run 'bhw/tests/slack-bot/nlp::nlp)` for the report: each
+  falsified test with its failed expectations and their arguments. cl-mcp's
+  `run-tests` knows Rove and FiveAM, not cl-falsify (it would only capture the
+  text). `cl-falsify:last-report` and its readers give the results as data.
 
 Use the built-in tools for:
 - Non-Lisp files, small files, and edits of a few lines (`Edit` costs what

@@ -44,7 +44,8 @@ notes, the clashes of the vans' trips, when a reminder is due -- which SBCL
 compiles as they stand and =formal/= proves theorems about
 (=formal/README.org=); the notes reach them through [[https://coalton-lang.github.io][Coalton]] types
 (=plp/chords=). The tests mirror this tree under =src/tests/= and use
-[[https://github.com/fukamachi/rove][Rove]].
+[[https://github.com/thephoeron/cl-falsify][cl-falsify]]: each test package has a suite named after it, and a test
+is falsified or corroborated by what it expects.
 
 The pages are built by [[https://github.com/rabbibotton/clog][CLOG]] over its websocket (a browser without
 JavaScript sees nothing): a fork of it in =clog/=, its core and CLOG-GUI
@@ -80,7 +81,9 @@ static HTML file it sends, and links =assets/dark.css= when it applies.
    bible tests skip without them.
 
    #+begin_src lisp
-     CL-USER> (asdf:test-system "bhw-www")
+     CL-USER> (asdf:test-system "bhw")
+     ;; Or one package's suite, e.g. the presenter's:
+     CL-USER> (cl-falsify:run 'bhw/tests/plp::plp)
      ;; Starts web server at http://localhost:8080.
      CL-USER> (bhw/main:initialize-application)
      CL-USER> (bhw/main:terminate-application)

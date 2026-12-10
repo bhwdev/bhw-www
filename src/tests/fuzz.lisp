@@ -3,8 +3,11 @@
 
 (uiop:define-package #:bhw/tests/fuzz
   (:use #:common-lisp)
-  (:import-from #:rove #:deftest #:ok #:testing)
-  (:import-from #:bhw/tests/test-utils #:with-temp-data-root #:with-mocked-functions)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-no-signal
+                #:with-factors #:observe #:integers #:booleans #:one-of #:list-of #:make-prng)
+  (:import-from #:bhw/tests/test-utils #:with-temp-data-root #:with-mocked-functions
+                #:enter-temp-data-root #:leave-temp-data-root
+                #:generator #:*prng* #:below #:chance #:pick)
   (:import-from #:cl-ppcre)
   (:import-from #:flexi-streams)
   (:import-from #:ironclad)
@@ -25,29 +28,49 @@
    "Properties of what reads outside input, checked on inputs made at random:
 request paths and headers, Slack's requests, a page's websocket frames and
 messages, booking requests and the sheet's cells, song texts, a room driven
-by its keys and buttons, and the presenter's store.  Each test draws from a
-fixed seed, so that a run is the same every time and a failure can be
-replayed; the inputs mix random characters (controls, non-ASCII, lone
-surrogates) with the tokens each reader looks for and mutations of inputs it
-reads.  A call that signals, exhausts the stack or runs past a few seconds
-fails, as does one whose result breaks the property; up to three failing
-inputs are shown in the assertion.  The regressions found by fuzzing are
-tested where they were fixed; this keeps looking."))
+by its keys and buttons, and the presenter's store.
+
+Each input is a trial of a cl-falsify test, drawn by WITH-FACTORS from the
+trial's own seed, which comes from the run's seed and the test's name: the
+build runs with a fixed seed (bhw.asd), so it is the same every time, and
+CL-FALSIFY:RUN with another one fuzzes further.  A failing input is in the
+report as the trial's factors, and replays alone from its seed
+(CL-FALSIFY:REPLAY-TRIAL); CL-FALSIFY:REDUCE-TRIAL cuts a failing string or
+list down to what makes it fail.  The inputs mix random characters (controls,
+non-ASCII, lone surrogates) with the tokens each reader looks for and
+mutations of inputs it reads.  A call that signals, exhausts the stack or
+runs past *SECONDS* fails its trial, as does one whose result breaks the
+property.  Each test asks, with :EVIDENCE, for enough trials that passing
+them all bounds how often its property fails on such inputs, at 95%.  The
+regressions found by fuzzing are tested where they were fixed; this keeps
+looking."))
 
 (in-package #:bhw/tests/fuzz)
 
-;;; Inputs
+(defsuite fuzz)
+(defsuite requests :parent fuzz :documentation "The request guard, CLOG's files, the theme toggle.")
+(defsuite slack :parent fuzz :documentation "The Slack endpoints and the bot's texts.")
+(defsuite bookings :parent fuzz :documentation "Booking requests, the sheet, /view.")
+(defsuite websocket :parent fuzz :documentation "A page's websocket: frames, messages, posts.")
+(defsuite songs :parent fuzz :documentation "Song texts, their slides, tags and chords.")
+(defsuite presenter :parent fuzz :documentation "The presenter's store and rooms.")
 
-(defvar *random* (sb-ext:seed-random-state 0)
-  "The random state the generators draw from; WITH-SEED binds it.")
+(defparameter *seconds* 5
+  "How long one input may take.")
 
-(defmacro with-seed ((seed) &body body)
-  `(let ((*random* (sb-ext:seed-random-state ,seed)))
+(defmacro in-time (&body body)
+  "BODY, cut short after *SECONDS* by SB-EXT:TIMEOUT, a serious condition:
+the trial is then recorded as failed or errored with it."
+  `(sb-ext:with-timeout *seconds* ,@body))
+
+(defmacro quietly (&body body)
+  "BODY, its output (graph-db's log, the bot's) dropped."
+  `(let ((*standard-output* (make-broadcast-stream))
+         (*error-output* (make-broadcast-stream)))
      ,@body))
 
-(defun below (n) (if (plusp n) (random n *random*) 0))
-(defun chance (p) (< (random 1.0 *random*) p))
-(defun pick (sequence) (elt sequence (below (length sequence))))
+;;; Inputs: functions that draw with BELOW, CHANCE and PICK, called inside a
+;;; GENERATOR, so from a trial's seed.
 
 (defparameter *odd-characters*
   (mapcar #'code-char
@@ -85,8 +108,8 @@ ligatures, joiners, a lone surrogate.")
   (with-output-to-string (out)
     (dotimes (i (1+ (below 12)))
       (when (plusp i)
-        (write-string (if (chance 0.85) " " (pick '("" "  " ", " "-" "/" ":" "." "
-"))) out))
+        (write-string (if (chance 0.85) " " (pick (list "" "  " ", " "-" "/" ":" "." (string #\Newline))))
+                      out))
       (if (chance 0.15)
           (write-string (random-string :length (below 5)) out)
           (write-string (pick tokens) out)))))
@@ -122,6 +145,12 @@ ligatures, joiners, a lone surrogate.")
         (map 'string (lambda (c) (if (> (char-code c) 255) (code-char (below 256)) c)) string)
         string)))
 
+(defun strings (&rest options &key tokens seeds latin-1)
+  "A generator of SOME-STRING's strings."
+  (declare (ignore tokens seeds latin-1))
+  (generator "a random string, one of tokens, or a mutation of a seed"
+    (apply #'some-string options)))
+
 (defun random-integer ()
   (case (below 6)
     ((0 1) (- (below 40) 20))
@@ -140,47 +169,6 @@ ligatures, joiners, a lone surrogate.")
 (defun utf-8 (string)
   (flexi-streams:string-to-octets (without-surrogates string) :external-format :utf-8))
 
-;;; Checking
-
-(defun show (object)
-  "OBJECT as a short line: its strings' controls and non-ASCII as \\u{..}."
-  (let ((text (let ((*print-length* 12) (*print-level* 4) (*print-pretty* nil))
-                (prin1-to-string object))))
-    (with-output-to-string (out)
-      (loop for c across (subseq text 0 (min 300 (length text)))
-            do (if (<= 32 (char-code c) 126)
-                   (write-char c out)
-                   (format out "\\u{~X}" (char-code c))))
-      (when (> (length text) 300) (write-string "..." out)))))
-
-(defun failures (count generator property &key (seconds 5) allow)
-  "Up to three of COUNT inputs from GENERATOR (a list of arguments each) on
-which PROPERTY fails, as (inputs problem): it signals an error other than one
-ALLOW accepts, exhausts the stack, takes more than SECONDS, or returns a
-problem (true) rather than NIL."
-  (let ((failures '()))
-    (loop repeat count
-          while (< (length failures) 3)
-          do (let* ((inputs (funcall generator))
-                    (problem (handler-case
-                                 (sb-ext:with-timeout seconds (apply property inputs))
-                               (sb-ext:timeout () "took too long")
-                               (storage-condition (c) (string (type-of c)))
-                               (error (c)
-                                 (unless (and allow (funcall allow c))
-                                   (format nil "~S: ~A" (type-of c)
-                                           (or (ignore-errors (princ-to-string c)) "?")))))))
-               (when problem
-                 (push (list inputs problem) failures))))
-    (nreverse failures)))
-
-(defmacro holds (description count generator property &rest options)
-  "Assert that PROPERTY holds of COUNT inputs from GENERATOR (FAILURES)."
-  `(let ((failures (failures ,count ,generator ,property ,@options)))
-     (ok (null failures)
-         (format nil "~A~@[ -- fails on ~{~A~^; ~}~]" ,description
-                 (mapcar #'show failures)))))
-
 ;;; Requests
 
 (defparameter *path-tokens*
@@ -192,139 +180,171 @@ problem (true) rather than NIL."
                            :seeds '("/assets/x.css" "/plp-images/a.png" "/slack/events" "/bible/1-1-1" "/a/b/c"))))
     (if (chance 0.8) (concatenate 'string "/" (remove #\Space path)) path)))
 
+(defun paths ()
+  (generator "a request path, Latin-1, mostly rooted" (random-path)))
+
 (defun headers (&rest names-and-values)
   (let ((table (make-hash-table :test #'equal)))
     (loop for (name value) on names-and-values by #'cddr
           when value do (setf (gethash name table) value))
     table))
 
-(deftest request-paths
-  (with-seed (1)
-    (let ((root (asdf:system-relative-pathname :bhw "")))
-      (holds "a path the guard lets through has no empty, dot or non-ASCII segment"
-             20000 (lambda () (list (random-path)))
-             (lambda (path)
-               (and (main::safe-path-p path)
-                    (or (search "//" path) (search "/." path)
-                        (find-if (lambda (c) (> (char-code c) 126)) path))
-                    "let through")))
-      (holds "CLOG sends no file outside its root"
-             5000 (lambda () (list (random-path)))
-             (lambda (path)
-               (let ((file (conn::static-file root path)))
-                 (and file
-                      (not (uiop:subpathp file (truename root)))
-                      "outside the root"))))
-      (holds "a path is read a segment at a time, as the regex read it whole"
-             20000 (lambda () (list (random-path)))
-             (lambda (path)
-               (unless (eq (conn:path-segments-p path :trailing-slash t)
-                           (and (plusp (length path))
-                                (cl-ppcre:scan "^(?:/[A-Za-z0-9_-][A-Za-z0-9_.~-]*)*/?\\z" path)
-                                t))
-                 "disagrees")))
-      (holds "the guard refuses as it says, or lets through"
-             20000 (lambda ()
-                     (list (list :request-method (pick '(:get :post :head))
-                                 :path-info (if (chance 0.05)
-                                                (format nil "~v@{~A~:*~}" (below 30000) "/a")
-                                                (random-path))
-                                 :content-length (and (chance 0.6) (random-integer))
-                                 :headers (headers "transfer-encoding"
-                                                   (and (chance 0.1) (random-string :latin-1 t))))))
-             (lambda (env)
-               (let ((response (main::guard-response env))
-                     (length (getf env :content-length)))
-                 (cond ((and response (not (member (first response) '(400 411 413 414))))
-                        "an odd status")
-                       ((and (null response) length (> length main::*max-request-octets*))
-                        "a body too long let through")
-                       ((and (null response) (> (length (getf env :path-info)) main::*max-path-length*))
-                        "a path too long let through"))))))))
+(defun plain-path-p (path)
+  "True when PATH has no empty or dot segment and nothing but ASCII."
+  (not (or (search "//" path) (search "/." path)
+           (find-if (lambda (c) (> (char-code c) 126)) path))))
 
-(deftest the-theme-toggle
-  (with-seed (2)
-    (flet ((local-p (location)
-             (and (stringp location)
-                  (uiop:string-prefix-p "/" location)
-                  (not (uiop:string-prefix-p "//" location))
-                  (notany (lambda (c) (or (< (char-code c) 33) (= (char-code c) 127))) location))))
-      (holds "the toggle sends the reader back to a path on this site, and sets a theme"
-             20000 (lambda ()
-                     (list (list :request-method :post :path-info "/theme"
-                                 :headers (headers
-                                           "cookie" (some-string :latin-1 t :tokens '("theme=" "dark" "light" "auto" ";" " "))
-                                           "referer" (some-string :latin-1 t
-                                                                  :tokens '("http:" "https:" "//" "/" "evil.com" "?" "#" "%2F" "@" ":")
-                                                                  :seeds '("https://www.bhw.name/bible/1-1-1?x=1" "/a"))))))
-             (lambda (env)
-               (let ((response (layout:theme-toggle-response env)))
-                 (cond ((not (local-p (getf (second response) :location))) "not a local path")
-                       ((not (cl-ppcre:scan "^theme=(light|dark|auto);" (getf (second response) :set-cookie)))
-                        "no theme"))))))
-    (holds "HTML escaping leaves no markup"
-           10000 (lambda () (list (some-string :tokens '("<" ">" "&" "\"" "'" "&amp;"))))
-           (lambda (text)
-             (and (find-if (lambda (c) (find c "<>\"'")) (layout:escape-html text))
-                  "markup left")))))
+(deftest the-guard-lets-through-plain-paths
+    (:suite requests :trials 20000 :evidence (:max-failure-rate 1/5000)
+     :claim "a path the request guard lets through has no empty, dot or non-ASCII segment")
+  (with-factors ((path (paths)))
+    (in-time
+      (expect (or (not (main::safe-path-p path)) (plain-path-p path))))))
+
+(deftest clog-serves-files-from-its-root
+    (:suite requests :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "CLOG sends no file outside its root, whatever the path")
+  (with-factors ((path (paths)))
+    (let* ((root (asdf:system-relative-pathname :bhw ""))
+           (file (in-time (conn::static-file root path))))
+      (expect (or (null file) (uiop:subpathp file (truename root)))))))
+
+(defun regex-path-p (path)
+  "True when PATH is a path of segments, as CLOG's regex read it before."
+  (and (plusp (length path))
+       (cl-ppcre:scan "^(?:/[A-Za-z0-9_-][A-Za-z0-9_.~-]*)*/?\\z" path)
+       t))
+
+(deftest path-segments-as-the-regex
+    (:suite requests :trials 20000 :evidence (:max-failure-rate 1/5000)
+     :claim "a path read a segment at a time is read as the regex read it whole")
+  (with-factors ((path (paths)))
+    (in-time
+      (expect (eq (regex-path-p path) (conn:path-segments-p path :trailing-slash t))))))
+
+(deftest the-guard-refuses-as-it-says
+    (:suite requests :trials 20000 :evidence (:max-failure-rate 1/5000)
+     :claim "the request guard lets a request through or answers 400, 411, 413 or 414, and lets no body or path through that is too long")
+  (with-factors ((request-method (one-of '(:get :post :head)))
+                 (path (generator "a request path, now and then one of up to 60000 characters"
+                         (if (chance 0.05)
+                             (format nil "~v@{~A~:*~}" (below 30000) "/a")
+                             (random-path))))
+                 (content-length (generator "a declared length, or none"
+                                   (and (chance 0.6) (random-integer))))
+                 (transfer-encoding (generator "a Transfer-Encoding, or none"
+                                      (and (chance 0.1) (random-string :latin-1 t)))))
+    (let ((response (in-time (main::guard-response
+                              (list :request-method request-method
+                                    :path-info path
+                                    :content-length content-length
+                                    :headers (headers "transfer-encoding" transfer-encoding))))))
+      (observe 'answer (if response (first response) :let-through))
+      (expect (member (first response) '(nil 400 411 413 414)))
+      (unless response
+        (expect (not (and content-length (> content-length main::*max-request-octets*)))
+                "no body too long let through")
+        (expect (<= (length path) main::*max-path-length*) "no path too long let through")))))
+
+(defun local-path-p (location)
+  "True when LOCATION is a path on this site, not an address elsewhere."
+  (and (stringp location)
+       (uiop:string-prefix-p "/" location)
+       (not (uiop:string-prefix-p "//" location))
+       (notany (lambda (c) (or (< (char-code c) 33) (= (char-code c) 127))) location)))
+
+(deftest the-theme-toggle-stays-on-the-site
+    (:suite requests :trials 20000 :evidence (:max-failure-rate 1/5000)
+     :claim "the theme toggle sets a theme and sends the reader back to a path on this site, whatever the cookie and referer")
+  (with-factors ((cookie (strings :latin-1 t :tokens '("theme=" "dark" "light" "auto" ";" " ")))
+                 (referer (strings :latin-1 t
+                                   :tokens '("http:" "https:" "//" "/" "evil.com" "?" "#" "%2F" "@" ":")
+                                   :seeds '("https://www.bhw.name/bible/1-1-1?x=1" "/a"))))
+    (let ((headers (second (in-time (layout:theme-toggle-response
+                                     (list :request-method :post :path-info "/theme"
+                                           :headers (headers "cookie" cookie "referer" referer)))))))
+      (expect (local-path-p (getf headers :location)))
+      (expect (cl-ppcre:scan "^theme=(light|dark|auto);" (getf headers :set-cookie))))))
+
+(deftest escaped-html-holds-no-markup
+    (:suite requests :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "HTML escaping leaves no <, >, \" or ' in any text")
+  (with-factors ((text (strings :tokens '("<" ">" "&" "\"" "'" "&amp;"))))
+    (expect (notany (lambda (c) (find c "<>\"'")) (in-time (layout:escape-html text))))))
 
 ;;; Slack
 
-(deftest slack-requests
-  (with-seed (3)
-    (let ((bot::*slack-signing-secret* "fuzz"))
-      (holds "an unsigned request is refused, whatever its body (400 or 403)"
-             10000 (lambda ()
-                     (let ((body (if (chance 0.5)
-                                     (random-octets)
-                                     (utf-8 (some-string :tokens '("token=x" "&" "=" "%" "%E2%82" "{" "}" "\"type\""))))))
-                       (when (and (plusp (length body)) (chance 0.3))
-                         (setf body (concatenate '(vector (unsigned-byte 8)) body (vector (+ #xC0 (below 64))))))
-                       (list (list :request-method :post
-                                   :path-info (pick '("/slack/events" "/slack/commands"))
-                                   :content-length (if (chance 0.9) (length body) (random-integer))
-                                   :raw-body (flexi-streams:make-in-memory-input-stream body)
-                                   :headers (headers "x-slack-request-timestamp"
-                                                     (princ-to-string (- (get-universal-time) 2208988800))
-                                                     "x-slack-signature"
-                                                     (and (chance 0.8) (random-string :latin-1 t)))))))
-             (lambda (env)
-               (let ((response (bot:slack-response env)))
-                 (unless (member (first response) '(400 403))
-                   (format nil "answered ~A" (first response)))))))
-    (holds "a reply's chunks keep to the limit, unless one line is longer, and lose nothing"
-           5000 (lambda () (list (some-string :tokens '("
-" "
+(deftest unsigned-requests-are-refused
+    (:suite slack :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "a request to the Slack endpoints without a good signature is refused with 400 or 403, whatever its body")
+  (with-factors ((endpoint (one-of '("/slack/events" "/slack/commands")))
+                 (body (generator "octets, or a form or JSON in UTF-8, now and then cut in a character"
+                         (let ((body (if (chance 0.5)
+                                         (random-octets)
+                                         (utf-8 (some-string :tokens '("token=x" "&" "=" "%" "%E2%82" "{" "}" "\"type\""))))))
+                           (if (and (plusp (length body)) (chance 0.3))
+                               (concatenate '(vector (unsigned-byte 8)) body (vector (+ #xC0 (below 64))))
+                               body))))
+                 (declared-length (generator "a Content-Length other than the body's, or NIL for the body's"
+                                    (and (chance 0.1) (random-integer))))
+                 (signature (generator "an X-Slack-Signature, or none"
+                              (and (chance 0.8) (random-string :latin-1 t)))))
+    (let* ((bot::*slack-signing-secret* "fuzz")
+           (response (in-time
+                       (bot:slack-response
+                        (list :request-method :post
+                              :path-info endpoint
+                              :content-length (or declared-length (length body))
+                              :raw-body (flexi-streams:make-in-memory-input-stream body)
+                              :headers (headers "x-slack-request-timestamp"
+                                                (princ-to-string (- (get-universal-time) 2208988800))
+                                                "x-slack-signature" signature))))))
+      (expect (member (first response) '(400 403))))))
 
-" "a line" "a longer line of a day")) (1+ (below 60))))
-           (lambda (text limit)
-             (let ((chunks (bot::message-chunks text :limit limit))
-                   (lines (cl-ppcre:split "\\n" text)))
-               (flet ((letters (s) (count-if-not (lambda (c) (member c '(#\Newline #\Space))) s)))
-                 (cond ((some (lambda (chunk) (and (> (length chunk) limit)
-                                                   (notany (lambda (line) (search chunk line)) lines)))
-                              chunks)
-                        "a chunk over the limit")
-                       ((/= (letters text) (reduce #'+ chunks :key #'letters))
-                        "text lost or doubled"))))))
-    (holds "what the bot quotes cannot hold a control sequence"
-           5000 (lambda () (list (some-string :tokens '("<!channel>" "<@U1>" "<" ">"))))
-           (lambda (text)
-             (and (find-if (lambda (c) (find c "<>")) (bot::escape-control-sequences text))
-                  "a < or > left")))
-    (holds "initials taken from a profile or an argument are two or three capitals"
-           10000 (lambda () (list (some-string :tokens '("Dcn." "Matt" "Marín" "(he/him)" "BW" "dmm" "ß" "İ" "my" "initials" "are"))))
-           (lambda (text)
-             (let ((guesses (list (bot::derive-initials text) (bot::parse-initial-argument text))))
-               (and (some (lambda (initials) (and initials (not (cl-ppcre:scan "^[A-Z]{2,3}$" initials))))
-                          guesses)
-                    (format nil "~S" guesses)))))
-    (holds "an answer and a command line are read without error"
-           10000 (lambda () (list (some-string :tokens '("y" "yes" "n" "no" "edit" "/book" "/view" ":" "!"))))
-           (lambda (text)
-             (bot::answer-word text)
-             (bot::parse-slash-text text)
-             nil))))
+(defun letters (string)
+  (count-if-not (lambda (c) (member c '(#\Newline #\Space))) string))
+
+(deftest reply-chunks-keep-to-the-limit
+    (:suite slack :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a reply's chunks keep to the limit, unless one line is longer, and lose or double no text")
+  (with-factors ((text (strings :tokens (list (string #\Newline) (format nil "~%~%")
+                                              "a line" "a longer line of a day")))
+                 (limit (integers 1 60)))
+    (let ((chunks (in-time (bot::message-chunks text :limit limit)))
+          (lines (cl-ppcre:split "\\n" text)))
+      (expect (notany (lambda (chunk)
+                        (and (> (length chunk) limit)
+                             (notany (lambda (line) (search chunk line)) lines)))
+                      chunks)
+              "no chunk over the limit but a line's own")
+      (expect (= (letters text) (reduce #'+ chunks :key #'letters)) "no text lost or doubled"))))
+
+(deftest quoted-text-holds-no-control-sequence
+    (:suite slack :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "what the bot quotes holds no < or >, so no control sequence such as <!channel>")
+  (with-factors ((text (strings :tokens '("<!channel>" "<@U1>" "<" ">"))))
+    (expect (notany (lambda (c) (find c "<>")) (in-time (bot::escape-control-sequences text))))))
+
+(defun initials-p (initials)
+  "True when INITIALS are none, or two or three capitals."
+  (or (null initials) (and (cl-ppcre:scan "^[A-Z]{2,3}$" initials) t)))
+
+(deftest initials-are-two-or-three-capitals
+    (:suite slack :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "initials taken from a profile's name or a command's argument are two or three capitals, or none")
+  (with-factors ((text (strings :tokens '("Dcn." "Matt" "Marín" "(he/him)" "BW" "dmm" "ß" "İ"
+                                          "my" "initials" "are"))))
+    (in-time
+      (expect (initials-p (bot::derive-initials text)))
+      (expect (initials-p (bot::parse-initial-argument text))))))
+
+(deftest answers-and-command-lines-are-read
+    (:suite slack :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "any text is read as an answer and as a command line without error")
+  (with-factors ((text (strings :tokens '("y" "yes" "n" "no" "edit" "/book" "/view" ":" "!"))))
+    (in-time
+      (expect-no-signal (bot::answer-word text))
+      (expect-no-signal (bot::parse-slash-text text)))))
 
 ;;; Bookings
 
@@ -342,15 +362,21 @@ problem (true) rather than NIL."
 
 (defun booking-text () (some-string :tokens *booking-tokens* :seeds *bookings*))
 
+(defun booking-texts ()
+  (generator "a booking request: random, of a booking's words, or one mutated" (booking-text)))
+
 (defun random-cell ()
   (if (chance 0.6)
       ""
       (some-string :tokens '("8:35 am" "*12:30 pm" "4:55" "9am" "TBD" "13:00 pm" "1730" "0130" "BW" "MM" "SHMS" "Dep." "Chevy")
                    :seeds '("BW" "SHMS" "10:30 am"))))
 
+(defun cells ()
+  (generator "a cell of the sheet, often blank" (random-cell)))
+
 (defun random-sheet ()
-  "A sheet of a few blocks, of the week of April 6, with random cells and
-rows put in or taken out by hand."
+  "A sheet of a few blocks, of the week of April 6 this year, with random
+cells and rows put in or taken out by hand."
   (let ((year (nth-value 5 (decode-universal-time (get-universal-time)))))
     (apply #'vb-tests::make-test-sheet
            (loop repeat (1+ (below 3))
@@ -377,56 +403,84 @@ rows put in or taken out by hand."
                                                       (append (subseq block 0 i) (nthcdr (1+ i) block))))))
                            block)))))
 
-(deftest bookings
-  (with-seed (4)
-    (holds "a booking request is read without error"
-           5000 (lambda () (list (booking-text)
-                                 (loop repeat (below 3) collect (pick '("BW" "MM" "DMM" "" "ÉÉ")))))
-           (lambda (text initials)
-             (bn:parse-booking text :known-initials initials)
-             (bn:revise-booking (bn:parse-booking (pick *bookings*)) text :known-initials initials)
-             nil))
-    (holds "a date range for /view is read, or not, without error"
-           5000 (lambda () (list (booking-text)))
-           (lambda (text) (vb::date-range-phrase-p text) nil))
-    (holds "a time cell is minutes of a day, or none, alone or as a return"
-           5000 (lambda () (list (random-cell) (random-cell)))
-           (lambda (cell departure)
-             (loop for minutes in (list (vb::sheet-clock cell) (vb::sheet-clock cell departure))
-                   when (and minutes (not (and (integerp minutes) (<= 0 minutes 1439))))
-                     return (format nil "~S" minutes))))
-    (holds "a sheet is read without error"
-           1000 #'(lambda () (list (random-sheet)))
-           (lambda (rows) (vb::parse-schedule rows :sheet-name "Apr 6-12") nil))
-    (holds "a booking against a sheet is proposed, or said to be incomplete"
-           1500 (lambda ()
-                  (list (if (chance 0.5)
-                            (format nil "~A ~A ~A" (pick *bookings*) (pick '("April 9" "on Apr 10" "4/11" "")) (booking-text))
-                            (booking-text))
-                        (random-sheet)))
-           (lambda (text sheet)
-             (let ((vb::*weeks* '("Apr 6-12"))
-                   (*standard-output* (make-broadcast-stream)))
-               (with-mocked-functions ((vb::read-sheet (lambda (name) (declare (ignore name)) sheet))
-                                       (vb::write-range (lambda (&rest arguments)
-                                                          (declare (ignore arguments))
-                                                          (error "A proposal wrote to the sheet."))))
+(defun sheets ()
+  ;; The sheet's dates are this year's, as the code under test reads them
+  ;; against today: a trial replays exactly within the year it ran in.
+  (generator "a sheet of a few blocks of the week of April 6, cells and rows changed by hand"
+    (random-sheet)))
+
+(deftest booking-requests-are-read
+    (:suite bookings :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a booking request, or a revision of one, is read without error, whatever the text and the initials known")
+  (with-factors ((text (booking-texts))
+                 (initials (list-of (one-of '("BW" "MM" "DMM" "" "ÉÉ")) :max-length 2))
+                 (revised (one-of *bookings*)))
+    (in-time
+      (expect-no-signal (bn:parse-booking text :known-initials initials))
+      (expect-no-signal (bn:revise-booking (bn:parse-booking revised) text :known-initials initials)))))
+
+(deftest view-ranges-are-read
+    (:suite bookings :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a date range for /view is read, or not, without error")
+  (with-factors ((text (booking-texts)))
+    (in-time (expect-no-signal (vb::date-range-phrase-p text)))))
+
+(defun minutes-of-a-day-p (minutes)
+  "True when MINUTES are none, or minutes of a day."
+  (or (null minutes) (and (integerp minutes) (<= 0 minutes 1439))))
+
+(deftest time-cells-are-minutes-of-a-day
+    (:suite bookings :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a time cell is minutes of a day, or none, read alone or as a return after a departure")
+  (with-factors ((cell (cells))
+                 (departure (cells)))
+    (in-time
+      (expect (minutes-of-a-day-p (vb::sheet-clock cell)))
+      (expect (minutes-of-a-day-p (vb::sheet-clock cell departure))))))
+
+(deftest sheets-are-read
+    (:suite bookings :trials 1000 :evidence (:max-failure-rate 1/300)
+     :claim "a sheet, its cells and rows changed by hand, is read without error")
+  (with-factors ((sheet (sheets)))
+    (in-time (expect-no-signal (vb::parse-schedule sheet :sheet-name "Apr 6-12")))))
+
+(deftest bookings-are-proposed-or-incomplete
+    (:suite bookings :trials 1500 :evidence (:max-failure-rate 1/500)
+     :claim "a booking against a sheet is proposed, and shown, or said to be incomplete, and writes nothing")
+  (with-factors ((text (generator "a booking request, often of a day of the sheet's week"
+                         (if (chance 0.5)
+                             (format nil "~A ~A ~A" (pick *bookings*)
+                                     (pick '("April 9" "on Apr 10" "4/11" "")) (booking-text))
+                             (booking-text))))
+                 (sheet (sheets)))
+    (let ((vb::*weeks* '("Apr 6-12")))
+      (with-mocked-functions ((vb::read-sheet (lambda (name) (declare (ignore name)) sheet))
+                              (vb::write-range (lambda (&rest arguments)
+                                                 (declare (ignore arguments))
+                                                 (error "A proposal wrote to the sheet."))))
+        (expect-no-signal
+         (quietly
+           (in-time
+             (handler-case
                  (let ((proposal (vb::propose-natural text :registered-initials '("BW" "MM"))))
+                   (observe 'outcome (if proposal :proposed :none))
                    (when proposal
                      (vb::proposal-day-view proposal)
-                     (vb::proposal-trip-view proposal))
-                   nil))))
-           :allow (lambda (c) (typep c 'bn:booking-incomplete)))
-    (holds "/view answers any range without failing"
-           1000 (lambda () (list (some-string :tokens *booking-tokens* :seeds '("Apr 6 to Apr 26" "April" "the rest of April"))
-                                 (random-sheet)))
-           (lambda (text sheet)
-             (let ((vb::*weeks* '("Apr 6-12" "Apr 13-19"))
-                   (*standard-output* (make-broadcast-stream)))
-               (with-mocked-functions ((vb::read-sheet (lambda (name) (declare (ignore name)) sheet)))
-                 (let ((reply (bot::cmd-view (headers "text" text))))
-                   (and (search "View failed [" (format nil "~{~A~}" (if (listp reply) reply (list reply))))
-                        "failed"))))))))
+                     (vb::proposal-trip-view proposal)))
+               (bn:booking-incomplete ()
+                 (observe 'outcome :incomplete))))))))))
+
+(deftest view-answers-any-range
+    (:suite bookings :trials 1000 :evidence (:max-failure-rate 1/300)
+     :claim "/view answers any range of days without failing")
+  (with-factors ((text (strings :tokens *booking-tokens*
+                                :seeds '("Apr 6 to Apr 26" "April" "the rest of April")))
+                 (sheet (sheets)))
+    (let ((vb::*weeks* '("Apr 6-12" "Apr 13-19")))
+      (with-mocked-functions ((vb::read-sheet (lambda (name) (declare (ignore name)) sheet)))
+        (let ((reply (quietly (in-time (bot::cmd-view (headers "text" text))))))
+          (expect (not (search "View failed ["
+                               (format nil "~{~A~}" (if (listp reply) reply (list reply)))))))))))
 
 (defun passenger-column ()
   "A column of a block's passenger rows as people leave it: initials, cells
@@ -437,6 +491,9 @@ cleared when someone was taken off, notes, and now and then anything."
                   ((4 5 6) "")
                   (7 (pick '("unavailable" "Unavailable " "no driver")))
                   (t (random-cell)))))
+
+(defun passenger-columns ()
+  (generator "a column of passenger rows: initials, blanks, notes, anything" (passenger-column)))
 
 (defun apply-writes (rows)
   "A mock of VB::WRITE-RANGE writing its values into ROWS, a fixture sheet's
@@ -450,57 +507,55 @@ rows, as the web app would write them into the tab."
             do (setf (nth (- (char-code (char column 0)) (char-code #\A)) (nth row rows))
                      value)))))
 
-(deftest passengers-added-to-a-sheet
-  (with-seed (5)
-    (holds "passengers added to a trip, or booked into an empty van, are read back
-with everyone on it before, its driver first still, and no cell but a blank one
-written"
-           2000 (lambda ()
-                  (list (passenger-column) (passenger-column)
-                        (loop repeat (1+ (below 3))
-                              collect (pick '("BW" "MM" "DM" "CG" "JC" "XX" "YY" "ZZ")))
-                        (chance 0.5)))
-           (lambda (dep ret newcomers create)
-             (let* ((rows (vb-tests::make-test-sheet
-                           (if create
-                               (vb-tests::make-block "Monday April 6" '() '()
-                                                     (list :dgh (list dep ret)))
-                               (vb-tests::make-block "Monday April 6" '(:dgh "SHMS")
-                                                     '(:dgh ("8:35 am" "10:30 am"))
-                                                     (list :dgh (list dep ret))))))
-                    (before (mapcar #'copy-list rows))
-                    (trip (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
-                                :key #'vb:trip-vehicle))
-                    (written (let ((*standard-output* (make-broadcast-stream)))
-                               (with-mocked-functions ((vb::write-range (apply-writes rows)))
-                                 (if create
-                                     (vb::write-booking trip "Monday April 6" "Pool" "7 pm" "9 pm"
-                                                        newcomers :verify nil)
-                                     (vb::write-passengers trip newcomers)))))
-                    (after (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
-                                 :key #'vb:trip-vehicle)))
-               (flet ((kept-p (old new)
-                        (and (every (lambda (p) (member p new :test #'string-equal)) old)
-                             (or (null old) (string-equal (first old) (first new)))
-                             (or (not written)
-                                 (every (lambda (p) (member p new :test #'string-equal))
-                                        newcomers)))))
-                 (cond
-                   ((not (kept-p (vb:trip-dep-passengers trip) (vb:trip-dep-passengers after)))
-                    (format nil "going out: ~S then ~S" (vb:trip-dep-passengers trip)
-                            (vb:trip-dep-passengers after)))
-                   ((not (kept-p (vb:trip-ret-passengers trip) (vb:trip-ret-passengers after)))
-                    (format nil "coming back: ~S then ~S" (vb:trip-ret-passengers trip)
-                            (vb:trip-ret-passengers after)))
-                   ((loop for old-row in before
-                          for new-row in rows
-                          thereis (loop for old in old-row
-                                        for new in new-row
-                                        thereis (and (vb::non-blank-p old)
-                                                     (string/= old new))))
-                    "a cell that was not blank was written over")
-                   ((and (not written) (not (equal before rows)))
-                    "the sheet was written though nobody was added"))))))))
+(defun kept-p (old new newcomers written)
+  "True when NEW, a direction's passengers after a write, has all of OLD, the
+driver (OLD's first) first still, and NEWCOMERS too if anything was WRITTEN."
+  (and (every (lambda (p) (member p new :test #'string-equal)) old)
+       (or (null old) (string-equal (first old) (first new)))
+       (or (not written)
+           (every (lambda (p) (member p new :test #'string-equal)) newcomers))))
+
+(defun overwritten-p (before after)
+  "True when a cell that was not blank in the rows BEFORE differs in AFTER."
+  (loop for old-row in before
+        for new-row in after
+        thereis (loop for old in old-row
+                      for new in new-row
+                      thereis (and (vb::non-blank-p old) (string/= old new)))))
+
+(deftest passengers-added-keep-everyone
+    (:suite bookings :trials 2000 :evidence (:max-failure-rate 1/600)
+     :claim "passengers added to a trip, or booked into an empty van, are read back with everyone on it before, its driver first still, and no cell but a blank one written")
+  (with-factors ((dep (passenger-columns))
+                 (ret (passenger-columns))
+                 (newcomers (list-of (one-of '("BW" "MM" "DM" "CG" "JC" "XX" "YY" "ZZ"))
+                                     :min-length 1 :max-length 3))
+                 (create (booleans)))
+    (let* ((rows (vb-tests::make-test-sheet
+                  (if create
+                      (vb-tests::make-block "Monday April 6" '() '()
+                                            (list :dgh (list dep ret)))
+                      (vb-tests::make-block "Monday April 6" '(:dgh "SHMS")
+                                            '(:dgh ("8:35 am" "10:30 am"))
+                                            (list :dgh (list dep ret))))))
+           (before (mapcar #'copy-list rows))
+           (trip (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
+                       :key #'vb:trip-vehicle))
+           (written (quietly
+                      (in-time
+                        (with-mocked-functions ((vb::write-range (apply-writes rows)))
+                          (if create
+                              (vb::write-booking trip "Monday April 6" "Pool" "7 pm" "9 pm"
+                                                 newcomers :verify nil)
+                              (vb::write-passengers trip newcomers))))))
+           (after (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")
+                        :key #'vb:trip-vehicle)))
+      (expect (kept-p (vb:trip-dep-passengers trip) (vb:trip-dep-passengers after) newcomers written)
+              "going out")
+      (expect (kept-p (vb:trip-ret-passengers trip) (vb:trip-ret-passengers after) newcomers written)
+              "coming back")
+      (expect (not (overwritten-p before rows)) "no cell that was not blank written over")
+      (expect (or written (equal before rows)) "nothing written when nobody was added"))))
 
 ;;; A page's websocket
 
@@ -538,46 +593,65 @@ written"
                  :stream (make-two-way-stream (flexi-streams:make-in-memory-input-stream octets)
                                               (flexi-streams:make-in-memory-output-stream))))
 
-(deftest a-pages-websocket
-  (with-seed (5)
-    (holds "frames are read as messages, or end with what SERVE-WEBSOCKET handles"
-           10000 (lambda () (list (frames)))
-           (lambda (octets)
-             (let ((websocket (in-memory-websocket octets)))
-               (handler-case
-                   (loop repeat 50
-                         until (eq :close (conn::read-message websocket)))
-                 ((or conn::websocket-error end-of-file stream-error) ()))
-               nil)))
-    (let ((connection (conn::make-connection nil (list :path "/fuzz"))))
-      (unwind-protect
-           (let ((websocket (in-memory-websocket #())))
-             (setf (conn::connection-websocket connection) websocket)
-             (conn:mirror (conn::connection-id connection) "CLOG1" "")
-             (holds "a message from the page is taken or ignored"
-                    10000 (lambda () (list (some-string :tokens '("E:" "M:" "P:" "0" "1" "!" " " "CLOG1" ":click" "-1" "12345678901234567890")
-                                                        :seeds '("E:CLOG1:click 3 4" "M:CLOG1 value" "P:17" "3:answer" "4!error"))))
-                    (lambda (message)
-                      (conn::receive connection websocket message)
-                      nil)))
-        (conn::close-connection connection)))
-    (holds "a message to the page is a JSON array of its scripts"
-           5000 (lambda () (list (loop repeat (below 4) collect (without-surrogates (some-string)))))
-           (lambda (scripts)
-             (let ((parsed (com.inuoe.jzon:parse (conn::message-text scripts))))
-               (unless (equal scripts (coerce parsed 'list))
-                 "not the scripts sent"))))
+(deftest frames-are-read-or-end-cleanly
+    (:suite websocket :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "a page's frames are read as messages, or end with what SERVE-WEBSOCKET handles")
+  (with-factors ((octets (generator "octets of a few client frames, mostly well formed, some broken or cut"
+                           (frames))))
+    (expect-no-signal
+     (in-time
+       (let ((websocket (in-memory-websocket octets)))
+         (handler-case (loop repeat 50
+                             until (eq :close (conn::read-message websocket)))
+           ((or conn::websocket-error end-of-file stream-error) () nil)))))))
+
+(defvar *connection* nil
+  "The connection MESSAGES-FROM-THE-PAGE-ARE-TAKEN-OR-IGNORED's trials send to.")
+
+(defun open-page-connection ()
+  (let ((connection (conn::make-connection nil (list :path "/fuzz"))))
+    (setf (conn::connection-websocket connection) (in-memory-websocket #()))
+    (conn:mirror (conn::connection-id connection) "CLOG1" "")
+    (setf *connection* connection)))
+
+(defun close-page-connection ()
+  (conn::close-connection *connection*)
+  (setf *connection* nil))
+
+(defexperiment messages-from-the-page-are-taken-or-ignored
+    (:suite websocket :trials 10000 :evidence (:max-failure-rate 1/3000)
+     ;; One connection for all the trials, as a page has: a trial that fails
+     ;; only after others would be called flaky.
+     :before-experiment #'open-page-connection :after-experiment #'close-page-connection
+     :claim "a message from the page is taken or ignored, never an error")
+  (with-factors ((message (strings :tokens '("E:" "M:" "P:" "0" "1" "!" " " "CLOG1" ":click" "-1"
+                                             "12345678901234567890")
+                                   :seeds '("E:CLOG1:click 3 4" "M:CLOG1 value" "P:17" "3:answer" "4!error"))))
+    (expect-no-signal
+     (in-time (conn::receive *connection* (conn::connection-websocket *connection*) message)))))
+
+(deftest messages-to-the-page-are-json-arrays
+    (:suite websocket :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a message to the page is a JSON array of the scripts sent")
+  (with-factors ((scripts (list-of (generator "a script, any text" (without-surrogates (some-string)))
+                                   :max-length 3)))
+    (expect (equal scripts (coerce (com.inuoe.jzon:parse (in-time (conn::message-text scripts)))
+                                   'list)))))
+
+(deftest posted-forms-are-kept-within-their-limit
+    (:suite websocket :trials 300 :evidence (:max-failure-rate 1/100)
+     :claim "what forms posted is kept within its limit, however many are posted and taken")
+  (with-factors ((posts (list-of (generator "a post: its size, and whether its page takes it"
+                                   (list (below 3000) (chance 0.3)))
+                                 :min-length 1 :max-length 50)))
     (let ((conn::*boot-data* (make-hash-table :test #'equal))
           (conn::*boot-data-size* 0)
           (conn::*boot-data-limit* 10000))
-      (holds "what forms posted is kept within its limit"
-             3000 (lambda () (list (below 3000) (chance 0.3)))
-             (lambda (size take-p)
-               (let ((token (conn::keep-boot-data (list :post-data "x") size)))
-                 (when (and token take-p)
-                   (conn::take-boot-data token))
-                 (and (> conn::*boot-data-size* conn::*boot-data-limit*)
-                      "over the limit")))))))
+      (expect (loop for (size take-p) in posts
+                    for token = (conn::keep-boot-data (list :post-data "x") size)
+                    do (when (and token take-p)
+                         (conn::take-boot-data token))
+                    always (<= conn::*boot-data-size* conn::*boot-data-limit*))))))
 
 ;;; Songs
 
@@ -617,83 +691,106 @@ or none, lines of words with chords in brackets or over them, and marks."
           (format out "  ~{~A~^   ~}~%" (loop repeat (1+ (below 4)) collect (pick '("G" "D" "Em" "C" "A7")))))
         (format out "~A~%" (lyric-line))))))
 
-(defun section-shape (song)
-  "SONG's sections with each plist's keys in order, for comparing."
-  (mapcar (lambda (section)
-            (sort (loop for (key value) on section by #'cddr collect (cons key value))
-                  #'string< :key (lambda (pair) (symbol-name (car pair)))))
-          (song:song-sections song)))
+(defun well-formed-songs ()
+  (generator "a song text as a person writes one" (well-formed-song)))
 
 (defparameter *song-tokens*
-  '("Title:" "Order:" "Tags:" "1." "2." "Refrain:" "Chorus" "[Chorus]" "Bridge:" "Tag:" "Intro:" "(x2)"
-    "(V1, V2, Ref.)" "(Repeat last two lines)" "[G]" "[D/F#]" "[" "]" "G" "D/F#" "Em" "G-D" "Amazing" "grace"
-    "
-" "
+  (list "Title:" "Order:" "Tags:" "1." "2." "Refrain:" "Chorus" "[Chorus]" "Bridge:" "Tag:" "Intro:" "(x2)"
+        "(V1, V2, Ref.)" "(Repeat last two lines)" "[G]" "[D/F#]" "[" "]" "G" "D/F#" "Em" "G-D"
+        "Amazing" "grace" (string #\Newline) (format nil "~%~%") "  " "mass=Communion" "{" "}" "=" ";"
+        "(" ")"))
 
-" "  " "mass=Communion" "{" "}" "=" ";" "(" ")"))
+(defun song-text ()
+  "Any text: random, of a song's tokens, or a song mutated."
+  (some-string :tokens *song-tokens* :seeds (list (well-formed-song) (well-formed-song))))
 
-(deftest songs
-  (with-seed (6)
-    (holds "a song written out reads back as it was"
-           3000 (lambda () (list (well-formed-song)))
-           (lambda (text)
-             (let* ((song (song:parse-song text))
-                    (printed (song:print-song song))
-                    (again (song:parse-song printed)))
-               (cond ((not (equalp (list (song:song-title song) (song:song-order song) (song:song-tags song)
-                                         (section-shape song))
-                                   (list (song:song-title again) (song:song-order again) (song:song-tags again)
-                                         (section-shape again))))
-                      (format nil "reads back otherwise: ~A" (show printed)))
-                     ((string/= printed (song:print-song again)) "is not written the same twice")))))
-    (holds "any text is read as a song, outlined, and laid out in slides that a key finds"
-           5000 (lambda () (list (some-string :tokens *song-tokens* :seeds (list (well-formed-song) (well-formed-song)))))
-           (lambda (text)
-             (let* ((song (song:parse-song text))
-                    (deck (song:song-deck song)))
-               (song:song-problems song)
-               (multiple-value-bind (parts places) (song:outline text)
-                 (song:outline-song parts places :title "T")
-                 (cond ((notevery (lambda (place) (< -1 place (length parts))) places)
-                        "a place outside the parts")
-                       ((some (lambda (group)
-                                (let ((index (song:deck-jump deck (and deck (below (length deck))) group)))
-                                  (and index (not (< -1 index (length deck))))))
-                              '("1" "2" "R" "C" "B" "P" "T" "O"))
-                        "a jump outside the deck")
-                       ((some (lambda (slide)
-                                (let ((index (song:deck-next deck (below (length deck)) slide)))
-                                  (not (and index (song:same-slide-p slide (nth index deck))))))
-                              (song:deck-chart deck))
-                        "a slide not found where it stands"))))))
-    (holds "a tag reads as the regex read it"
-           10000 (lambda () (list (some-string :tokens '("mass" "=" " " "{" "}" "Dec 25" "Communion" "-")
-                                               :seeds '("liturgy=Christmas {Dec 25}" "mass=Communion"))))
-           (lambda (text)
-             (let ((reference (cl-ppcre:register-groups-bind (category name note)
-                                  ("^\\s*([A-Za-z-]+)\\s*=\\s*(.*?)\\s*(?:\\{(.*)\\})?\\s*$" text)
-                                (when (plusp (length name))
-                                  (list (intern (string-upcase category) :keyword) name note)))))
-               (unless (equal reference (song:parse-tag text))
-                 (format nil "~S, not ~S" (song:parse-tag text) reference)))))
-    (holds "a chord moved keeps its notes, and moved by an octave is itself"
-           10000 (lambda () (list (some-string :tokens '("A" "B" "C" "D" "E" "F" "G" "#" "b" "m" "maj" "7" "sus" "/" "-" "N.C." "(")
-                                               :seeds '("G" "D/F#" "C#m7b5" "Bb/D"))
-                                  (- (below 50) 25)
-                                  (chance 0.5)))
-           (lambda (chord semitones flats)
-             (let ((moved (song:transpose-chord chord semitones :flats flats)))
-               (flet ((notes (c) (length (cl-ppcre:all-matches-as-strings "[A-G][#b]?" c))))
-                 (cond ((and (not (cl-ppcre:scan "^\\(?N\\.?C" chord)) (/= (notes chord) (notes moved)))
-                        "a note gained or lost")
-                       ((string/= chord (song:transpose-chord chord 12 :flats flats))
-                        "an octave changed it"))))))))
+(defun song-texts ()
+  (generator "any text: random, of a song's tokens, or a song mutated" (song-text)))
 
-(deftest song-texts-at-the-consoles-limit
-  ;; The console reads a field's text up to *MAX-SONG-TEXT* characters, and
-  ;; then everything it does with it has to be quick: before, words of a few
-  ;; thousand parts took minutes, and a line of marks a hundred characters
-  ;; long hours.
+(defun song-shape (song)
+  "What SONG reads as, for comparing: its title, order, tags and sections,
+each section's plist with its keys in order."
+  (list (song:song-title song) (song:song-order song) (song:song-tags song)
+        (mapcar (lambda (section)
+                  (sort (loop for (key value) on section by #'cddr collect (cons key value))
+                        #'string< :key (lambda (pair) (symbol-name (car pair)))))
+                (song:song-sections song))))
+
+(deftest songs-read-back-as-written
+    (:suite songs :trials 3000 :evidence (:max-failure-rate 1/1000)
+     :claim "a song written out reads back as it was, and is written the same again")
+  (with-factors ((text (well-formed-songs)))
+    (in-time
+      (let* ((song (song:parse-song text))
+             (printed (song:print-song song))
+             (again (song:parse-song printed)))
+        (expect (equalp (song-shape song) (song-shape again)) "reads back as it was")
+        (expect (string= printed (song:print-song again)) "is written the same twice")))))
+
+(deftest any-text-is-a-song-with-slides
+    (:suite songs :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "any text is read as a song, outlined, and laid out in slides that a key finds")
+  (with-factors ((text (song-texts))
+                 (from (integers 0 999)))
+    (in-time
+      (let* ((song (song:parse-song text))
+             (deck (song:song-deck song))
+             ;; The slide a key is pressed on: FROM, within the deck.
+             (index (mod from (max 1 (length deck)))))
+        (song:song-problems song)
+        (multiple-value-bind (parts places) (song:outline text)
+          (song:outline-song parts places :title "T")
+          (expect (every (lambda (place) (< -1 place (length parts))) places)
+                  "every place within the parts"))
+        (expect (notany (lambda (group)
+                          (let ((jump (song:deck-jump deck (and deck index) group)))
+                            (and jump (not (< -1 jump (length deck))))))
+                        '("1" "2" "R" "C" "B" "P" "T" "O"))
+                "every jump within the deck")
+        (expect (every (lambda (slide)
+                         (let ((next (song:deck-next deck index slide)))
+                           (and next (song:same-slide-p slide (nth next deck)))))
+                       (song:deck-chart deck))
+                "every slide found where it stands")))))
+
+(defun reference-tag (text)
+  "TEXT read as a tag, as the regex read it before."
+  (cl-ppcre:register-groups-bind (category name note)
+      ("^\\s*([A-Za-z-]+)\\s*=\\s*(.*?)\\s*(?:\\{(.*)\\})?\\s*$" text)
+    (when (plusp (length name))
+      (list (intern (string-upcase category) :keyword) name note))))
+
+(deftest tags-read-as-the-regex
+    (:suite songs :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "a tag reads as the regex read it")
+  (with-factors ((text (strings :tokens '("mass" "=" " " "{" "}" "Dec 25" "Communion" "-")
+                                :seeds '("liturgy=Christmas {Dec 25}" "mass=Communion"))))
+    (expect (equal (reference-tag text) (in-time (song:parse-tag text))))))
+
+(defun note-count (chord)
+  (length (cl-ppcre:all-matches-as-strings "[A-G][#b]?" chord)))
+
+(deftest chords-moved-keep-their-notes
+    (:suite songs :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "a chord moved keeps as many notes, and moved by an octave is itself")
+  (with-factors ((chord (strings :tokens '("A" "B" "C" "D" "E" "F" "G" "#" "b" "m" "maj" "7" "sus" "/"
+                                           "-" "N.C." "(")
+                                 :seeds '("G" "D/F#" "C#m7b5" "Bb/D")))
+                 (semitones (integers -25 24))
+                 (flats (booleans)))
+    (in-time
+      (unless (cl-ppcre:scan "^\\(?N\\.?C" chord)
+        (expect (= (note-count chord) (note-count (song:transpose-chord chord semitones :flats flats)))
+                "no note gained or lost"))
+      (expect (string= chord (song:transpose-chord chord 12 :flats flats)) "an octave changes nothing"))))
+
+;; The console reads a field's text up to *MAX-SONG-TEXT* characters, and
+;; then everything it does with it has to be quick: before, words of a few
+;; thousand parts took minutes, and a line of marks a hundred characters long
+;; hours.
+
+(defun text-at-the-limit (shape)
+  "A text of SHAPE, as long as the console takes."
   (let ((limit console::*max-song-text*))
     (flet ((filled (piece)
              ;; PIECE's strings, one after another, LIMIT characters of them.
@@ -704,29 +801,152 @@ or none, lines of words with chords in brackets or over them, and marks."
                                        while (< written limit)
                                        do (write-string string out)))
                                limit)))
-      (dolist (text (list (filled (lambda (i) (format nil "line ~D a~%line ~D b~%~%" i i)))
-                          (filled (lambda (i) (format nil "~A~%x~D~%~%" (nth (mod i 6) '("Verse" "Chorus" "Bridge" "Tag" "1." "Refrain:")) i)))
-                          (filled (lambda (i) (declare (ignore i)) "(V2 "))
-                          (filled (lambda (i) (declare (ignore i)) (format nil "a~%")))
-                          (concatenate 'string "Tags: a=" (filled (lambda (i) (declare (ignore i)) "{")))
-                          (concatenate 'string "Order: " (filled (lambda (i) (format nil "~D " (mod i 99)))))
-                          (filled (lambda (i) (declare (ignore i)) (format nil "G D Em~%words here~%")))
-                          (filled (lambda (i) (format nil "~D.~%a~%~%" (mod i 99))))))
-        (ok (null (failures 1 (lambda () (list text))
-                      (lambda (text)
-                        (let ((song (song:parse-song text)))
-                          (song:song-problems song)
-                          (song:song-deck song)
-                          (song:print-song song)
-                          (multiple-value-bind (parts places) (song:outline text)
-                            (song:outline-song parts places)))
-                        nil)
-                      :seconds 5))
-            (format nil "quick on ~A" (show (subseq text 0 40))))))))
+      (ecase shape
+        (:pairs-of-lines (filled (lambda (i) (format nil "line ~D a~%line ~D b~%~%" i i))))
+        (:labelled-parts (filled (lambda (i) (format nil "~A~%x~D~%~%"
+                                                     (nth (mod i 6) '("Verse" "Chorus" "Bridge" "Tag" "1." "Refrain:"))
+                                                     i))))
+        (:open-marks (filled (lambda (i) (declare (ignore i)) "(V2 ")))
+        (:one-letter-lines (filled (lambda (i) (declare (ignore i)) (format nil "a~%"))))
+        (:an-open-tag-note (concatenate 'string "Tags: a=" (filled (lambda (i) (declare (ignore i)) "{"))))
+        (:a-long-order (concatenate 'string "Order: " (filled (lambda (i) (format nil "~D " (mod i 99))))))
+        (:chord-lines (filled (lambda (i) (declare (ignore i)) (format nil "G D Em~%words here~%"))))
+        (:numbered-parts (filled (lambda (i) (format nil "~D.~%a~%~%" (mod i 99)))))))))
 
-;;; A room, driven as its pages drive it
+(defexperiment song-texts-at-the-consoles-limit
+    (:suite songs
+     :factors ((shape '(:pairs-of-lines :labelled-parts :open-marks :one-letter-lines
+                        :an-open-tag-note :a-long-order :chord-lines :numbered-parts)))
+     :claim "a song text as long as the console takes is read, outlined, laid out and written within seconds, whatever its shape")
+  (let ((text (text-at-the-limit shape)))
+    (expect-no-signal
+     (in-time
+       (let ((song (song:parse-song text)))
+         (song:song-problems song)
+         (song:song-deck song)
+         (song:print-song song)
+         (multiple-value-bind (parts places) (song:outline text)
+           (song:outline-song parts places)))))))
+
+;;; The presenter's store, and a room driven as its pages drive it
+
+(defvar *scratch* nil
+  "The data root of the experiment running, and BHW_WWW_DATA before it: a
+list (root saved).")
+
+(defun open-scratch-store ()
+  "Open the presenter's store in a data root of its own (an experiment's
+:BEFORE-EXPERIMENT)."
+  (setf *scratch* (multiple-value-list (enter-temp-data-root)))
+  (quietly (db:open-database)))
+
+(defun close-scratch-store ()
+  (quietly (db:close-database))
+  (apply #'leave-temp-data-root *scratch*)
+  (setf *scratch* nil))
+
+(defexperiment songs-are-stored-as-written
+    (:suite presenter :trials 150 :evidence (:max-failure-rate 1/50)
+     :before-experiment #'open-scratch-store :after-experiment #'close-scratch-store
+     :claim "a song of any text is stored and read back as STORE:STORABLE has it")
+  (with-factors ((text (generator "a song text of a title and any text"
+                         (format nil "Title: ~A~%~%~A" (below 100000) (song-text)))))
+    (let* ((song (song:parse-song text))
+           (id (quietly (in-time (db:save-song song)))))
+      (expect (equalp (store:storable (song:song-sections song))
+                      (song:song-sections (db:find-song id)))))))
+
+(deftest the-store-opens-again-with-every-song
+    (:suite presenter :trials 5
+     :claim "a store closed after songs of any text were saved opens again with every one of them")
+  (with-factors ((texts (list-of (song-texts) :min-length 1 :max-length 30)))
+    (with-temp-data-root ()
+      (quietly
+        (db:open-database)
+        (let ((ids (unwind-protect
+                        (loop for text in texts
+                              for i from 0
+                              collect (db:save-song (song:parse-song
+                                                     (format nil "Title: ~D~%~%~A" i text))))
+                     (db:close-database))))
+          (db:open-database)
+          (unwind-protect
+               (expect (null (remove-if #'db:find-song ids)) "no song missing")
+            (db:close-database)))))))
+
+(defvar *room-songs* '()
+  "The ids of the songs in the store that ROOMS-KEEP-TO-THEIR-DECK's rooms show.")
+
+(defun open-room-store ()
+  "Open a scratch store with songs of any text in it, the same each time."
+  (open-scratch-store)
+  (setf *room-songs*
+        (let ((*prng* (make-prng 7)))
+          (quietly
+            (loop repeat 20
+                  collect (db:save-song (song:parse-song (format nil "Title: ~D~%~%~A"
+                                                                 (below 100000) (song-text)))))))))
+
+(defun close-room-store ()
+  (setf *room-songs* '())
+  (close-scratch-store))
+
+(defun room-action ()
+  "One thing a room's console or screen does, as data (PERFORM does it).
+A song is named by a number, which PERFORM takes to one of *ROOM-SONGS*, or
+by NIL for a song the store does not have."
+  (case (below 15)
+    (0 (list :press-key (if (chance 0.8)
+                            (pick '(" " "ArrowRight" "ArrowLeft" "PageUp" "PageDown" "1" "2" "9"
+                                    "r" "R" "c" "b" "p" "t" "o" "." "w" "W" "n" "N" "x" "" "Enter"))
+                            (random-string :length (below 3)))
+             (chance 0.3)))
+    (1 (list :transpose (pick '(-1 1 nil))))
+    (2 (list :go-to (- (below 40) 5)))
+    (3 (list :step-slide (pick '(-1 1))))
+    (4 (list :jump (pick '("1" "2" "R" "C" "B" "T" "x"))))
+    (5 (list :set-items
+             (loop repeat (below 6) collect (and (chance 0.9) (below 100)))
+             (loop repeat (below 3) collect (cons (below 100) (pick (list (random-integer) 3 nil))))))
+    (6 (list :add-item (below 100) (chance 0.5)))
+    (7 (list :move-item (- (below 8) 1) (pick '(-1 1))))
+    (8 (list :remove-item (- (below 8) 1)))
+    (9 (list :show-item (- (below 8) 1)))
+    (10 (list :step-song (pick '(-1 1))))
+    (11 (list :set-mode (pick '(:black :waiting))))
+    (12 (list :show-song (below 100)))
+    (13 (list :set-end-time (pick '("20:00" "8:05" "x"))))
+    (t (list :set-waiting-text (random-string)))))
+
+(defun room-song (n)
+  (if n (nth (mod n (length *room-songs*)) *room-songs*) "custom/none"))
+
+(defun perform (room action)
+  "Do ACTION, from ROOM-ACTION, to ROOM."
+  (destructuring-bind (verb &optional a b) action
+    (ecase verb
+      (:press-key (live:press-key room a :shift b))
+      (:transpose (live:transpose room a))
+      (:go-to (live:go-to room a))
+      (:step-slide (live:step-slide room a))
+      (:jump (live:jump room a))
+      (:set-items (live:set-items room (mapcar (lambda (n) (cons (room-song n) "")) a)
+                                  :transpositions (mapcar (lambda (pair)
+                                                            (cons (room-song (car pair)) (cdr pair)))
+                                                          b)))
+      (:add-item (live:add-item room (room-song a) :after-current b))
+      (:move-item (live:move-item room a b))
+      (:remove-item (live:remove-item room a))
+      (:show-item (live:show-item room a))
+      (:step-song (live:step-song room a))
+      (:set-mode (live:set-mode room a))
+      (:show-song (live:show-song room (room-song a)))
+      ;; 2026-12-10 12:00 UTC, so that the end is the same in a replay
+      (:set-end-time (live:set-end-time room (live:parse-clock a 4005892800 0)))
+      (:set-waiting-text (live:set-waiting-text room a)))))
 
 (defun room-problem (room)
+  "What is wrong with ROOM's state, or NIL."
   (let* ((state (live:snapshot room))
          (deck (getf state :deck)) (index (getf state :index))
          (items (getf state :items)) (position (getf state :position)))
@@ -737,62 +957,26 @@ or none, lines of words with chords in brackets or over them, and marks."
           ((not (<= 0 (getf state :transposition) 11)) "transposition")
           ((not (member (getf state :mode) '(:lyrics :black :waiting))) "mode"))))
 
-(defun press (room ids)
-  "Do to ROOM one thing that its console or screen does."
-  (case (below 15)
-    (0 (live:press-key room (if (chance 0.8)
-                                (pick '(" " "ArrowRight" "ArrowLeft" "PageUp" "PageDown" "1" "2" "9"
-                                        "r" "R" "c" "b" "p" "t" "o" "." "w" "W" "n" "N" "x" "" "Enter"))
-                                (random-string :length (below 3)))
-                       :shift (chance 0.3)))
-    (1 (live:transpose room (pick '(-1 1 nil))))
-    (2 (live:go-to room (- (below 40) 5)))
-    (3 (live:step-slide room (pick '(-1 1))))
-    (4 (live:jump room (pick '("1" "2" "R" "C" "B" "T" "x"))))
-    (5 (live:set-items room (loop repeat (below 6) collect (cons (if (chance 0.9) (pick ids) "custom/none") ""))
-                       :transpositions (loop repeat (below 3) collect (cons (pick ids) (pick (list (random-integer) 3 nil))))))
-    (6 (live:add-item room (pick ids) :after-current (chance 0.5)))
-    (7 (live:move-item room (- (below 8) 1) (pick '(-1 1))))
-    (8 (live:remove-item room (- (below 8) 1)))
-    (9 (live:show-item room (- (below 8) 1)))
-    (10 (live:step-song room (pick '(-1 1))))
-    (11 (live:set-mode room (pick '(:black :waiting))))
-    (12 (live:show-song room (pick ids)))
-    (13 (live:set-end-time room (live:parse-clock (pick '("20:00" "8:05" "x")) (get-universal-time) 0)))
-    (t (live:set-waiting-text room (random-string)))))
+(defvar *rooms* 0
+  "How many rooms ROOMS-KEEP-TO-THEIR-DECK has made, for their codes.")
 
-(deftest a-room-and-the-store
-  (with-seed (7)
-    (with-temp-data-root ()
-      (let ((*standard-output* (make-broadcast-stream))
-            (*error-output* (make-broadcast-stream)))
-        (db:open-database)
-        (unwind-protect
-             (let ((ids '()))
-               (holds "a song of any text is stored and read back, as STORABLE has it"
-                      150 (lambda () (list (format nil "Title: ~A~%~%~A" (below 100000)
-                                                   (some-string :tokens *song-tokens* :seeds (list (well-formed-song))))))
-                      (lambda (text)
-                        (let* ((song (song:parse-song text))
-                               (id (db:save-song song)))
-                          (push id ids)
-                          (unless (equalp (store:storable (song:song-sections song))
-                                          (song:song-sections (db:find-song id)))
-                            "read back otherwise"))))
-               (db:close-database)
-               (db:open-database)
-               (ok (every #'db:find-song ids) "the store opens again with them all")
-               (holds "a room keeps to its deck and its setlist, whatever is pressed"
-                      300 (lambda () (list (1+ (below 40))))
-                      (lambda (steps)
-                        (let ((room (live:ensure-room (format nil "FUZZ~D" (below 1000000)))))
-                          (loop repeat steps
-                                do (press room ids)
-                                thereis (room-problem room)))))
-               (holds "a clock time is the next time the clock shows it"
-                      5000 (lambda () (list (some-string :tokens '("20:00" "8:05" "8.05" "8h05" "24:00" "23:60" " " "٢٠:٠٠"))
-                                            (get-universal-time) (- (below 1800) 900)))
-                      (lambda (text now offset)
-                        (let ((at (live:parse-clock text now offset)))
-                          (and at (not (< now at (+ now 86401))) "not within the next day")))))
-          (db:close-database))))))
+(defexperiment rooms-keep-to-their-deck
+    (:suite presenter :trials 300 :evidence (:max-failure-rate 1/100)
+     :before-experiment #'open-room-store :after-experiment #'close-room-store
+     :claim "a room keeps to its deck and its setlist, whatever its console and screen do")
+  (with-factors ((actions (list-of (generator "a thing a console or screen does" (room-action))
+                                   :min-length 1 :max-length 40)))
+    (let ((room (live:ensure-room (format nil "FUZZ~D" (incf *rooms*)))))
+      (expect (null (in-time (loop for action in actions
+                                   do (perform room action)
+                                   thereis (room-problem room))))
+              "no problem after any action"))))
+
+(deftest clock-times-are-the-next-the-clock-shows
+    (:suite presenter :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a clock time is read as the next time the clocks show it, within a day, or not at all")
+  (with-factors ((text (strings :tokens '("20:00" "8:05" "8.05" "8h05" "24:00" "23:60" " " "٢٠:٠٠")))
+                 (now (integers 3976214400 4133980800)) ; 2026 to 2030
+                 (offset (integers -900 899)))
+    (let ((at (in-time (live:parse-clock text now offset))))
+      (expect (or (null at) (< now at (+ now 86401)))))))

@@ -24,8 +24,8 @@ stores a process opens; graph-db keeps exactly one per image.
 
 A vertex is found by its key through a unique constraint: a :UNIQUE slot,
 or GRAPH-DB:DEF-UNIQUE for a key of several slots, read with
-GRAPH-DB:UNIQUE-LOOKUP.  (graph-db 5.1.0 cannot read a DEF-UNIQUE of one
-slot.)  OPEN-STORE rebuilds the constraints' indexes; see there why."))
+GRAPH-DB:UNIQUE-LOOKUP.  (graph-db 5.3.0 still cannot read a DEF-UNIQUE of
+one slot.)  OPEN-STORE rebuilds the constraints' indexes; see there why."))
 
 (in-package #:bhw/store)
 
@@ -54,9 +54,12 @@ with it."
   "Open the graph-db store NAME at the directory LOCATION, creating it there
 when LOCATION holds none, and return it.
 
-A .dirty file left by an unclean shutdown is removed first, so that
-OPEN-GRAPH recovers the store by replaying its transaction log: graph-db's
-own procedure for its STORE-NOT-CLOSED-CLEANLY-ERROR.
+A store left open by a process that died (its .dirty marker) is
+recovered, its transaction log replayed (OPEN-GRAPH's :IF-NOT-CLOSED
+:RECOVER).  That vouches that no other process has the store open, which
+graph-db cannot tell from a crash: only the application's process opens
+it.  An open that fails while recovering leaves the marker, so the next
+one recovers again.
 
 The indexes of the store's unique constraints are then rebuilt from its
 vertices.  OPEN-GRAPH reopens those its unique-indexes.dat names and builds
@@ -73,19 +76,18 @@ opened without graph-db's buffer pool, a vertex pre-allocator for write-heavy
 loads that costs ~130 MB and starts a thread that outlives CLOSE-GRAPH."
   (setf graph-db:*system-directory*
         (namestring (ensure-directories-exist (system-directory))))
-  (let ((dirty-file (merge-pathnames ".dirty" location)))
-    (cond ((store-exists-p location)
-           (when (probe-file dirty-file)
-             (delete-file dirty-file))
-           (let ((graph (graph-db:open-graph name location :buffer-pool-p nil)))
-             (graph-db:regenerate-unique-indexes graph)
-             graph))
-          (t
-           (ensure-directories-exist location)
-           (graph-db:make-graph name location
-                                :buffer-pool-p nil
-                                :heap-size initial-size
-                                :index-size initial-size)))))
+  (cond ((store-exists-p location)
+         (let ((graph (graph-db:open-graph name location
+                                           :buffer-pool-p nil
+                                           :if-not-closed :recover)))
+           (graph-db:regenerate-unique-indexes graph)
+           graph))
+        (t
+         (ensure-directories-exist location)
+         (graph-db:make-graph name location
+                              :buffer-pool-p nil
+                              :heap-size initial-size
+                              :index-size initial-size))))
 
 (defun close-store (graph)
   "Close GRAPH, a store from OPEN-STORE, unless it is NIL.  Returns NIL."

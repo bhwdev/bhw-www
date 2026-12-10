@@ -3,7 +3,9 @@
 
 (uiop:define-package #:bhw/tests/acl2
   (:use #:common-lisp)
-  (:import-from #:rove #:deftest #:ok #:testing #:signals)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-equal
+                #:expect-signals #:with-factors #:integers)
+  (:import-from #:bhw/tests/test-utils #:generator #:below #:chance #:pick)
   (:local-nicknames (#:acl2 #:bhw/acl2)
                     (#:song #:bhw/plp/song)
                     (#:chords #:bhw/plp/chords)
@@ -13,11 +15,14 @@
 things of.  That their function bodies are Common Lisp, so that ACL2 and SBCL
 read the same code; and differential tests: each function of the application
 that runs one of them, against the Lisp it replaced (the REFERENCE- functions
-below, as they stood), on every input of a small domain and on random ones
-from a fixed seed.  The proofs say what the books do; these say it is what the
-application did."))
+below, as they stood): on every input of a small domain, as the points of an
+experiment's design, so that a difference names its input; and on random
+ones, drawn from each trial's seed.  The proofs say what the books do; these
+say it is what the application did."))
 
 (in-package #:bhw/tests/acl2)
+
+(defsuite acl2)
 
 ;;; The books are Common Lisp
 
@@ -69,36 +74,31 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
                         (member symbol variables)))
                   (form-symbols body))))))
 
-(deftest books-are-common-lisp
+(deftest books-are-common-lisp (:suite acl2)
   (let* ((forms (loop for book in *books* append (book-forms book)))
          (definitions (remove 'defun forms :key #'first :test-not #'eq))
          (functions (mapcar #'second definitions)))
-    (testing "a book holds definitions, and what is ACL2's alone"
-      (ok (every (lambda (form)
-                   (member (first form) '(in-package defun
-                                          acl2::local acl2::set-verify-guards-eagerness)))
-                 forms)))
-    (testing "every body names Common Lisp's symbols, the books' functions and its variables only"
-      (dolist (definition definitions)
-        (let ((stray (stray-symbols definition functions)))
-          (ok (null stray)
-              (format nil "~(~A~)~@[ names ~{~(~A~)~^, ~}~]" (second definition) stray)))))
-    (testing "every function SBCL compiled is one of the books'"
-      (ok (every #'fboundp functions)))
-    (testing "the check finds a body that calls ACL2's own functions"
-      (ok (equal (list (intern "ZP" '#:bhw/acl2))
-                 (stray-symbols `(defun f (n) (if (,(intern "ZP" '#:bhw/acl2) n) 0 (f (- n 1))))
-                                '(f)))))))
+    ;; a book holds definitions, and what is ACL2's alone
+    (expect (every (lambda (form)
+                     (member (first form) '(in-package defun
+                                            acl2::local acl2::set-verify-guards-eagerness)))
+                   forms))
+    ;; every body names Common Lisp's symbols, the books' functions and its variables only
+    (dolist (definition definitions)
+      (let ((stray (stray-symbols definition functions)))
+        (expect (null stray)
+                (format nil "~(~A~)~@[ names ~{~(~A~)~^, ~}~]" (second definition) stray))))
+    ;; every function SBCL compiled is one of the books'
+    (expect (every #'fboundp functions))
+    ;; the check finds a body that calls ACL2's own functions
+    (expect (equal (list (intern "ZP" '#:bhw/acl2))
+                   (stray-symbols `(defun f (n) (if (,(intern "ZP" '#:bhw/acl2) n) 0 (f (- n 1))))
+                                  '(f))))))
 
-;;; Differential tests
-
-(defmacro with-seed (&body body)
-  "BODY with *RANDOM-STATE* from a fixed seed, so that a failure recurs."
-  `(let ((*random-state* (sb-ext:seed-random-state 20261123)))
-     ,@body))
-
-(defun pick (list)
-  (nth (random (length list)) list))
+;;; Differential tests: each design point, or each trial, is an input on
+;;; which the book's caller must answer as the Lisp it replaced did.  A
+;;; domain too large for a point each is looped over inside a point, and the
+;;; inputs on which they differ are what the prediction records.
 
 ;;; Slides
 
@@ -110,16 +110,17 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
           while rest
           collect (subseq rest 0 (min size (length rest))))))
 
-(deftest split-lines-as-before
-  (testing "every block of up to 60 lines, on slides of up to 1 to 15 lines"
-    (ok (loop for count from 0 to 60
-              for lines = (loop for i below count collect (format nil "line ~D" i))
-              always (loop for max-lines from 1 to 15
-                           always (equal (song:split-lines lines max-lines)
-                                         (reference-split-lines lines max-lines))))))
-  (testing "outside the guard, an error rather than a slide"
-    (ok (signals (song:split-lines '("a" "b") 0)))
-    (ok (signals (song:split-lines '("a" . "b") 6)))))
+(defexperiment split-lines-as-before
+    (:suite acl2
+     :factors ((line-count from 0 to 60) (max-lines from 1 to 15))
+     :claim "a block of up to 60 lines goes on slides of up to 1 to 15 lines as before")
+  (let ((lines (loop for i below line-count collect (format nil "line ~D" i))))
+    (expect-equal (reference-split-lines lines max-lines) (song:split-lines lines max-lines))))
+
+(deftest split-lines-outside-its-guard
+    (:suite acl2 :claim "SPLIT-LINES refuses what is outside its guard rather than make a slide of it")
+  (expect-signals error (song:split-lines '("a" "b") 0))
+  (expect-signals error (song:split-lines '("a" . "b") 6)))
 
 ;;; The deck
 
@@ -129,20 +130,28 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
       (position slide deck :test #'song:same-slide-p)))
 
 (defun random-slide ()
-  (list :key "1" :section (random 4) :part (1+ (random 2)) :lines '("x")))
+  (list :key "1" :section (below 4) :part (1+ (below 2)) :lines '("x")))
+
+(defun decks-and-slides ()
+  (generator "a deck of up to 12 slides, and a slide in it or one like them"
+    (let ((deck (loop repeat (below 13) collect (random-slide))))
+      (cons deck (if (and deck (chance 0.5)) (pick deck) (random-slide))))))
 
 (deftest deck-next-as-before
-  (testing "5000 random decks of up to 12 slides, from every index"
-    (with-seed
-      (ok (loop repeat 5000
-                for deck = (loop repeat (random 13) collect (random-slide))
-                for slide = (if (and deck (zerop (random 2))) (pick deck) (random-slide))
-                always (loop for index in (cons nil (loop for i from 0 to (1+ (length deck))
-                                                          collect i))
-                             always (eql (song:deck-next deck index slide)
-                                         (reference-deck-next deck index slide)))))))
-  (testing "outside the guard, an error"
-    (ok (signals (song:deck-next (list (random-slide)) -1 (random-slide))))))
+    (:suite acl2 :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "the next stand of a slide in a deck is found as before, from every index")
+  (with-factors ((deck-and-slide (decks-and-slides)))
+    (destructuring-bind (deck . slide) deck-and-slide
+      (expect (null (loop for index in (cons nil (loop for i from 0 to (1+ (length deck)) collect i))
+                          unless (eql (song:deck-next deck index slide)
+                                      (reference-deck-next deck index slide))
+                            collect index))
+              "no index from which they differ"))))
+
+(deftest deck-next-outside-its-guard
+    (:suite acl2 :claim "DECK-NEXT refuses an index outside its guard")
+  (let ((slide (list :key "1" :section 0 :part 1 :lines '("x"))))
+    (expect-signals error (song:deck-next (list slide) -1 slide))))
 
 ;;; Notes and chords
 
@@ -181,41 +190,46 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
                      collect (format nil "~C~A" letter accidental)))
   "Every name of a note a chord is written with: 21.")
 
-(deftest transposition-as-before
-  (testing "every note, by -30 to 30 semitones, either spelling"
-    (ok (loop for name in *note-names*
-              always (loop for semitones from -30 to 30
-                           always (loop for flats in '(nil t)
-                                        always (equal (chords:transpose-name name semitones flats)
-                                                      (aref (if flats *flat-notes* *sharp-notes*)
-                                                            (mod (+ (reference-note-index name)
-                                                                    semitones)
-                                                                 12))))))))
-  (testing "a name that is no note, as it is"
-    (ok (every (lambda (name) (equal name (chords:transpose-name name 3 nil)))
-               '("" "H" "c" "C##" "Cb#" "Bm" "x2"))))
-  (testing "every chord of a note, a seventh and a bass note, by -13 to 13"
-    (let ((chords (append '("N.C." "(N.C.)" "x2" "-" "")
-                          (loop for name in *note-names*
-                                append (list name (format nil "~Am7" name)
-                                             (format nil "~Asus4" name)))
-                          (loop for name in *note-names*
-                                append (loop for bass in *note-names*
-                                             collect (format nil "~A/~A" name bass))))))
-      (ok (loop for chord in chords
-                always (loop for semitones from -13 to 13
-                             always (loop for flats in '(nil t)
-                                          always (equal (song:transpose-chord chord semitones
-                                                                              :flats flats)
-                                                        (reference-transpose-chord
-                                                         chord semitones :flats flats))))))))
-  (testing "the key of every note, major, minor and seventh, and no key"
-    (let ((keys (append '(nil "" "x" "N.C.")
-                        (loop for name in *note-names*
-                              append (loop for kind in '("" "m" "maj7" "m7" "7")
-                                           collect (format nil "~A~A" name kind))))))
-      (ok (every (lambda (key) (eq (song:flat-key-p key) (reference-flat-key-p key)))
-                 keys)))))
+(defexperiment note-names-move-as-before
+    (:suite acl2
+     :factors ((name *note-names*) (semitones from -30 to 30) (flats '(nil t)))
+     :claim "every note moved by -30 to 30 semitones is named as before, in either spelling")
+  (expect-equal (aref (if flats *flat-notes* *sharp-notes*)
+                      (mod (+ (reference-note-index name) semitones) 12))
+                (chords:transpose-name name semitones flats)))
+
+(deftest names-of-no-note-stay
+    (:suite acl2 :claim "a name that is no note is left as it is")
+  (dolist (name '("" "H" "c" "C##" "Cb#" "Bm" "x2"))
+    (expect-equal name (chords:transpose-name name 3 nil))))
+
+(defparameter *chords*
+  (append '("N.C." "(N.C.)" "x2" "-" "")
+          (loop for name in *note-names*
+                append (list name (format nil "~Am7" name) (format nil "~Asus4" name)))
+          (loop for name in *note-names*
+                append (loop for bass in *note-names*
+                             collect (format nil "~A/~A" name bass))))
+  "Every chord of a note, a seventh and a bass note, and a few that are none: 509.")
+
+(defexperiment chords-move-as-before
+    (:suite acl2
+     :factors ((semitones from -13 to 13) (flats '(nil t)))
+     :claim "every chord of a note, a seventh and a bass note moves as before")
+  (expect (null (remove-if (lambda (chord)
+                             (equal (song:transpose-chord chord semitones :flats flats)
+                                    (reference-transpose-chord chord semitones :flats flats)))
+                           *chords*))
+          "no chord moved otherwise"))
+
+(defexperiment flat-keys-as-before
+    (:suite acl2
+     :factors ((key (append '(nil "" "x" "N.C.")
+                            (loop for name in *note-names*
+                                  append (loop for kind in '("" "m" "maj7" "m7" "7")
+                                               collect (format nil "~A~A" name kind))))))
+     :claim "a key, major, minor or seventh, or none, is written in flats as before")
+  (expect (eq (reference-flat-key-p key) (song:flat-key-p key))))
 
 ;;; Trip windows
 
@@ -242,47 +256,53 @@ Lisp's, FUNCTIONS (the books' own) or its variables."
     "midnight" "11:59 pm" "1130" "1730" "0830")
   "Cells of the sheet's time rows, as people write them, readable or not.")
 
-(deftest windows-as-before
-  (testing "every pair of cells as a window"
-    (ok (loop for dep in *clock-cells*
-              always (loop for ret in *clock-cells*
-                           always (equal (multiple-value-list (vb::request-window dep ret))
-                                         (multiple-value-list
-                                          (reference-request-window dep ret)))))))
-  (testing "every two windows of minutes 0 to 6"
-    (ok (loop for sa from 0 to 6
-              always (loop for ea from 0 to 6
-                           always (loop for sb from 0 to 6
-                                        always (loop for eb from 0 to 6
-                                                     always (eq (acl2:windows-overlap-p sa ea sb eb)
-                                                                (reference-windows-overlap-p
-                                                                 sa ea sb eb))))))))
-  (testing "every trip of those cells, blank or booked, against requests over the morning"
-    (let ((minutes '(420 480 510 540 570 600 750)))
-      (ok (loop for destination in '("" "Town")
-                always (loop for dep in *clock-cells*
-                             always (loop for ret in *clock-cells*
-                                          for trip = (vb:make-trip :destination destination
-                                                                   :departure dep
-                                                                   :return-time ret)
-                                          always (loop for start in minutes
-                                                       always (loop for end in minutes
-                                                                    always (or (>= start end)
-                                                                               (eq (vb::trip-blocks-window-p
-                                                                                    trip start end)
-                                                                                   (reference-trip-blocks-window-p
-                                                                                    trip start end))))))))))))
+(defexperiment request-windows-as-before
+    (:suite acl2
+     :factors ((dep *clock-cells*) (ret *clock-cells*))
+     :claim "every pair of time cells is read as a window, or none, as before")
+  (expect-equal (multiple-value-list (reference-request-window dep ret))
+                (multiple-value-list (vb::request-window dep ret))))
+
+(defexperiment windows-overlap-as-before
+    (:suite acl2
+     :factors ((start-a from 0 to 6) (end-a from 0 to 6) (start-b from 0 to 6) (end-b from 0 to 6))
+     :claim "every two windows of minutes 0 to 6 overlap, or not, as before")
+  (expect (eq (reference-windows-overlap-p start-a end-a start-b end-b)
+              (acl2:windows-overlap-p start-a end-a start-b end-b))))
+
+(defexperiment trips-block-windows-as-before
+    (:suite acl2
+     :factors ((destination '("" "Town")) (dep *clock-cells*) (ret *clock-cells*))
+     :claim "a trip, blank or booked, of any time cells blocks a request over the morning as before")
+  (let ((trip (vb:make-trip :destination destination :departure dep :return-time ret))
+        (minutes '(420 480 510 540 570 600 750)))
+    (expect (null (loop for start in minutes
+                        append (loop for end in minutes
+                                     when (and (< start end)
+                                               (not (eq (vb::trip-blocks-window-p trip start end)
+                                                        (reference-trip-blocks-window-p trip start end))))
+                                       collect (cons start end))))
+            "no request window on which they differ")))
 
 ;;; Reminders
 
 (defun reference-due-p (leaves now lead-minutes)
   (and leaves (<= 0 (- leaves now) (* 60 (1+ lead-minutes)))))
 
-(deftest due-p-as-before
-  (testing "every second from 2 min before NOW to 33 min after, for leads of 0, 5 and 30 min, and an unreadable time"
-    (let ((now 3988972800))
-      (ok (loop for lead in '(0 5 30)
-                always (loop for leaves in (cons nil (loop for d from -120 to 1980
-                                                           collect (+ now d)))
-                             always (eq (acl2:due-p leaves now lead)
-                                        (reference-due-p leaves now lead))))))))
+(defexperiment due-p-as-before
+    (:suite acl2
+     :factors ((lead '(0 5 30)))
+     :claim "a trip is due for its reminder as before, at every second from 2 min before now to 33 min after, or with no time")
+  (let ((now 3988972800))
+    (expect (null (loop for leaves in (cons nil (loop for d from -120 to 1980 collect (+ now d)))
+                        unless (eq (acl2:due-p leaves now lead) (reference-due-p leaves now lead))
+                          collect leaves))
+            "no time at which they differ")))
+
+(deftest due-p-as-before-at-any-time
+    (:suite acl2 :trials 3000 :evidence (:max-failure-rate 1/1000)
+     :claim "a trip is due for its reminder as before, at any time of 2026 to 2030, for leads of up to two hours")
+  (with-factors ((now (integers 3976214400 4133980800))
+                 (lead (integers 0 120))
+                 (offset (integers -7200 7200)))
+    (expect (eq (reference-due-p (+ now offset) now lead) (acl2:due-p (+ now offset) now lead)))))

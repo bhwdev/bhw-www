@@ -3,7 +3,7 @@
 
 (uiop:define-package #:bhw/tests/slack-bot/van-booking
   (:use #:common-lisp)
-  (:import-from #:rove #:deftest #:testing #:ok #:ng #:signals)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-signals)
   (:local-nicknames (#:vb #:bhw/slack-bot/van-booking)
                     (#:bn #:bhw/slack-bot/booking-nlp))
   (:import-from #:bhw/slack-bot/van-booking
@@ -24,6 +24,8 @@ BOOK-NATURAL front end, reminders and the schedule view.  Natural-language
 parsing itself is covered in booking-nlp-tests."))
 
 (in-package #:bhw/tests/slack-bot/van-booking)
+
+(defsuite van-booking)
 
 ;;; --- Helper: build fake spreadsheet rows ---
 
@@ -74,239 +76,239 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
 
 ;;; --- Unit tests: utility functions ---
 
-(deftest utilities
-  (testing "col-letter"
-    (ok (string= "A" (vb::col-letter 0)))
-    (ok (string= "C" (vb::col-letter 2)))
-    (ok (string= "F" (vb::col-letter 5)))
-    (ok (string= "M" (vb::col-letter 12))))
+(deftest utilities (:suite van-booking)
+  ;; col-letter
+  (expect (string= "A" (vb::col-letter 0)))
+  (expect (string= "C" (vb::col-letter 2)))
+  (expect (string= "F" (vb::col-letter 5)))
+  (expect (string= "M" (vb::col-letter 12)))
 
-  (testing "non-blank-p"
-    (ok (vb::non-blank-p "hello"))
-    (ok (vb::non-blank-p " x "))
-    (ng (vb::non-blank-p ""))
-    (ng (vb::non-blank-p "   "))
-    (ng (vb::non-blank-p nil)))
+  ;; non-blank-p
+  (expect (vb::non-blank-p "hello"))
+  (expect (vb::non-blank-p " x "))
+  (expect (not (vb::non-blank-p "")))
+  (expect (not (vb::non-blank-p "   ")))
+  (expect (not (vb::non-blank-p nil)))
 
-  (testing "safe-nth"
-    (ok (string= "b" (vb::safe-nth 1 '("a" "b" "c"))))
-    (ok (string= "" (vb::safe-nth 5 '("a" "b"))))
-    (ok (string= "" (vb::safe-nth 0 nil))))
+  ;; safe-nth
+  (expect (string= "b" (vb::safe-nth 1 '("a" "b" "c"))))
+  (expect (string= "" (vb::safe-nth 5 '("a" "b"))))
+  (expect (string= "" (vb::safe-nth 0 nil)))
 
-  (testing "header-cell-p"
-    (ok (vb::header-cell-p "Chevy"))
-    (ok (vb::header-cell-p "chevy"))
-    (ok (vb::header-cell-p "Dep."))
-    (ok (vb::header-cell-p "MONDAY"))
-    (ok (vb::header-cell-p "Sunday"))
-    (ng (vb::header-cell-p "MM"))
-    (ng (vb::header-cell-p "BW"))
-    (ng (vb::header-cell-p "")))
+  ;; header-cell-p
+  (expect (vb::header-cell-p "Chevy"))
+  (expect (vb::header-cell-p "chevy"))
+  (expect (vb::header-cell-p "Dep."))
+  (expect (vb::header-cell-p "MONDAY"))
+  (expect (vb::header-cell-p "Sunday"))
+  (expect (not (vb::header-cell-p "MM")))
+  (expect (not (vb::header-cell-p "BW")))
+  (expect (not (vb::header-cell-p "")))
 
-  (testing "vehicle-cols"
-    (multiple-value-bind (dep ret) (vb::vehicle-cols :dgh)
-      (ok (= 5 dep))
-      (ok (= 6 ret)))
-    (multiple-value-bind (dep ret) (vb::vehicle-cols :chevy)
-      (ok (= 2 dep))
-      (ok (= 3 ret)))
-    (ok (signals (vb::vehicle-cols :nonexistent) 'error)))
+  ;; vehicle-cols
+  (multiple-value-bind (dep ret) (vb::vehicle-cols :dgh)
+    (expect (= 5 dep))
+    (expect (= 6 ret)))
+  (multiple-value-bind (dep ret) (vb::vehicle-cols :chevy)
+    (expect (= 2 dep))
+    (expect (= 3 ret)))
+  (expect-signals error (vb::vehicle-cols :nonexistent))
 
-  (testing "extract-day-from-header"
-    (ok (string= "Monday March 30"
-                 (vb::extract-day-from-header
-                  '("Monday March 30           Monday March 30" "" "Chevy"))))
-    (ng (vb::extract-day-from-header '("" "" "Chevy")))
-    (ok (string= "Tuesday April 7"
-                 (vb::extract-day-from-header '("Tuesday April 7" "" "Chevy")))))
-  (testing "a double space inside the label (the Nov 16-22 tab's Monday)"
-    (ok (string= "Monday November 16"
-                 (vb::extract-day-from-header
-                  '("Monday November  16             Monday November  16" "" "Chevy")))))
-  (testing "a cell of another shape is still cut at its first double space"
-    (ok (string= "Week of the 16th"
-                 (vb::extract-day-from-header
-                  '("Week of the 16th   Week of the 16th" "" "Chevy"))))))
+  ;; extract-day-from-header
+  (expect (string= "Monday March 30"
+                   (vb::extract-day-from-header
+                    '("Monday March 30           Monday March 30" "" "Chevy"))))
+  (expect (not (vb::extract-day-from-header '("" "" "Chevy"))))
+  (expect (string= "Tuesday April 7"
+                   (vb::extract-day-from-header '("Tuesday April 7" "" "Chevy"))))
+  ;; a double space inside the label (the Nov 16-22 tab's Monday)
+  (expect (string= "Monday November 16"
+                   (vb::extract-day-from-header
+                    '("Monday November  16             Monday November  16" "" "Chevy"))))
+  ;; a cell of another shape is still cut at its first double space
+  (expect (string= "Week of the 16th"
+                   (vb::extract-day-from-header
+                    '("Week of the 16th   Week of the 16th" "" "Chevy")))))
 
 ;;; --- Unit tests: collect-passengers ---
 
-(deftest collect-passengers
-  (testing "basic-collection"
-      (let ((rows '(("" "" "" "" "" "MM" "MM")
-                    ("" "" "" "" "" "DM" "")
-                    ("" "" "" "" "" "CG" "")
-                    ("" "" "" "" "" "" ""))))
-        (ok (equal '("MM" "DM" "CG") (vb::collect-passengers rows 0 5 10)))
-        (ok (equal '("MM") (vb::collect-passengers rows 0 6 10)))))
+(deftest collect-passengers (:suite van-booking)
+  ;; basic-collection
+  (let ((rows '(("" "" "" "" "" "MM" "MM")
+                ("" "" "" "" "" "DM" "")
+                ("" "" "" "" "" "CG" "")
+                ("" "" "" "" "" "" ""))))
+    (expect (equal '("MM" "DM" "CG") (vb::collect-passengers rows 0 5 10)))
+    (expect (equal '("MM") (vb::collect-passengers rows 0 6 10))))
 
-  (testing "stops-at-header"
-      (let ((rows '(("" "" "" "" "" "MM" "")
-                    ("" "" "" "" "" "BW" "")
-                    ("" "" "" "" "" "Chevy" "")
-                    ("" "" "" "" "" "XX" ""))))
-        (ok (equal '("MM" "BW") (vb::collect-passengers rows 0 5 10)))))
+  ;; stops-at-header
+  (let ((rows '(("" "" "" "" "" "MM" "")
+                ("" "" "" "" "" "BW" "")
+                ("" "" "" "" "" "Chevy" "")
+                ("" "" "" "" "" "XX" ""))))
+    (expect (equal '("MM" "BW") (vb::collect-passengers rows 0 5 10))))
 
-  (testing "stops-at-dep"
-      (let ((rows '(("" "" "" "" "" "MM" "")
-                    ("" "" "" "" "" "Dep." ""))))
-        (ok (equal '("MM") (vb::collect-passengers rows 0 5 10)))))
+  ;; stops-at-dep
+  (let ((rows '(("" "" "" "" "" "MM" "")
+                ("" "" "" "" "" "Dep." ""))))
+    (expect (equal '("MM") (vb::collect-passengers rows 0 5 10))))
 
-  (testing "respects-max-rows"
-      (let ((rows '(("" "" "" "" "" "A" "")
-                    ("" "" "" "" "" "B" "")
-                    ("" "" "" "" "" "C" ""))))
-        (ok (equal '("A" "B") (vb::collect-passengers rows 0 5 2)))))
+  ;; respects-max-rows
+  (let ((rows '(("" "" "" "" "" "A" "")
+                ("" "" "" "" "" "B" "")
+                ("" "" "" "" "" "C" ""))))
+    (expect (equal '("A" "B") (vb::collect-passengers rows 0 5 2))))
 
-  (testing "empty-column"
-      (let ((rows '(("" "" "" "" "" "" ""))))
-        (ok (equal '() (vb::collect-passengers rows 0 5 10)))))
+  ;; empty-column
+  (let ((rows '(("" "" "" "" "" "" ""))))
+    (expect (equal '() (vb::collect-passengers rows 0 5 10))))
 
-  (testing "passes over a cleared cell"
-      ;; Clearing DM's cell left a gap; CG, under it, is still on the trip.
-      (let ((rows '(("" "" "" "" "" "MM" "")
-                    ("" "" "" "" "" "" "")
-                    ("" "" "" "" "" "CG" "")
-                    ("" "" "" "" "" "" ""))))
-        (ok (equal '(("MM" "CG") (0 2) (1 3))
-                   (multiple-value-list (vb::collect-passengers rows 0 5 10))))))
+  ;; passes over a cleared cell
+  ;; Clearing DM's cell left a gap; CG, under it, is still on the trip.
+  (let ((rows '(("" "" "" "" "" "MM" "")
+                ("" "" "" "" "" "" "")
+                ("" "" "" "" "" "CG" "")
+                ("" "" "" "" "" "" ""))))
+    (expect (equal '(("MM" "CG") (0 2) (1 3))
+                   (multiple-value-list (vb::collect-passengers rows 0 5 10)))))
 
-  (testing "a note is neither a passenger nor room for one"
-      (let ((rows '(("" "" "" "" "" "" "")
-                    ("" "" "" "" "" "unavailable " "")
-                    ("" "" "" "" "" "BW" "")
-                    ("" "" "" "" "" "C&S" "")
-                    ("" "" "" "" "" "?" ""))))
-        (ok (equal '(("BW" "C&S" "?") (2 3 4) (0))
-                   (multiple-value-list (vb::collect-passengers rows 0 5 10))))))
+  ;; a note is neither a passenger nor room for one
+  (let ((rows '(("" "" "" "" "" "" "")
+                ("" "" "" "" "" "unavailable " "")
+                ("" "" "" "" "" "BW" "")
+                ("" "" "" "" "" "C&S" "")
+                ("" "" "" "" "" "?" ""))))
+    (expect (equal '(("BW" "C&S" "?") (2 3 4) (0))
+                   (multiple-value-list (vb::collect-passengers rows 0 5 10)))))
 
-  (testing "stops at the next block's header row"
-      ;; A return column is blank on a header row (its label is over the
-      ;; departure column), so the row is known by \"Chevy\" in column C.
-      (let ((rows '(("" "" "" "" "" "" "MM")
-                    ("" "" "" "" "" "" "")
-                    ("" "" "Chevy" "" "" "DGH" "")
-                    ("" "" "" "" "" "" "XX"))))
-        (ok (equal '("MM") (vb::collect-passengers rows 0 6 10))))))
+  ;; stops at the next block's header row
+  ;; A return column is blank on a header row (its label is over the
+  ;; departure column), so the row is known by \"Chevy\" in column C.
+  (let ((rows '(("" "" "" "" "" "" "MM")
+                ("" "" "" "" "" "" "")
+                ("" "" "Chevy" "" "" "DGH" "")
+                ("" "" "" "" "" "" "XX"))))
+    (expect (equal '("MM") (vb::collect-passengers rows 0 6 10)))))
 
 ;;; --- Unit tests: parse-schedule ---
 
-(deftest parse-schedule
-  (testing "single-block"
-      (let* ((block (make-block "Monday April 20           Monday April 20"
-                                '(:dgh "SHMS" :lgh "Shrine")
-                                '(:dgh ("8:35 am" "10:30 am") :lgh ("5:00 pm" "8:00 pm"))
-                                '(:dgh (("MM" "DM") ("MM")) :lgh (("MK") ("MK")))))
-             (sheet (make-test-sheet block))
-             (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-        ;; 4 vehicles * 1 block = 4 trips
-        (ok (= 4 (length trips)))
-        ;; Check DGH trip
-        (let ((dgh (find :dgh trips :key #'trip-vehicle)))
-          (ok dgh)
-          (ok (string= "Monday April 20" (trip-day dgh)))
-          (ok (string= "SHMS" (trip-destination dgh)))
-          (ok (string= "8:35 am" (trip-departure dgh)))
-          (ok (string= "10:30 am" (trip-return-time dgh)))
-          (ok (equal '("MM" "DM") (trip-dep-passengers dgh)))
-          (ok (equal '("MM") (trip-ret-passengers dgh)))
-          (ok (= 3 (trip-block-start-row dgh)))
-          (ok (string= "test-sheet" (trip-sheet-name dgh))))
-        ;; Check LGH trip
-        (let ((lgh (find :lgh trips :key #'trip-vehicle)))
-          (ok (string= "Shrine" (trip-destination lgh)))
-          (ok (equal '("MK") (trip-dep-passengers lgh))))))
+(deftest parse-schedule (:suite van-booking)
+  ;; single-block
+  (let* ((block (make-block "Monday April 20           Monday April 20"
+                            '(:dgh "SHMS" :lgh "Shrine")
+                            '(:dgh ("8:35 am" "10:30 am") :lgh ("5:00 pm" "8:00 pm"))
+                            '(:dgh (("MM" "DM") ("MM")) :lgh (("MK") ("MK")))))
+         (sheet (make-test-sheet block))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    ;; 4 vehicles * 1 block = 4 trips
+    (expect (= 4 (length trips)))
+    ;; Check DGH trip
+    (let ((dgh (find :dgh trips :key #'trip-vehicle)))
+      (expect dgh)
+      (expect (string= "Monday April 20" (trip-day dgh)))
+      (expect (string= "SHMS" (trip-destination dgh)))
+      (expect (string= "8:35 am" (trip-departure dgh)))
+      (expect (string= "10:30 am" (trip-return-time dgh)))
+      (expect (equal '("MM" "DM") (trip-dep-passengers dgh)))
+      (expect (equal '("MM") (trip-ret-passengers dgh)))
+      (expect (= 3 (trip-block-start-row dgh)))
+      (expect (string= "test-sheet" (trip-sheet-name dgh))))
+    ;; Check LGH trip
+    (let ((lgh (find :lgh trips :key #'trip-vehicle)))
+      (expect (string= "Shrine" (trip-destination lgh)))
+      (expect (equal '("MK") (trip-dep-passengers lgh)))))
 
-  (testing "multiple-blocks"
-      (let* ((b1 (make-block "Monday April 20           Monday April 20"
-                             '(:dgh "SHMS") '(:dgh ("8 am" "10 am")) '(:dgh (("MM") ("MM")))))
-             (b2 (make-block ""  ; no day header = same day
-                             '(:lgh "Shrine") '(:lgh ("5 pm" "8 pm")) '(:lgh (("MK") ("MK")))))
-             (sheet (make-test-sheet b1 (block-spacer) b2))
-             (trips (vb::parse-schedule sheet)))
-        ;; 4 vehicles * 2 blocks = 8 trips
-        (ok (= 8 (length trips)))
-        ;; First block at row 3, second at row 18
-        (let ((block1-trips (remove-if-not (lambda (tr) (= 3 (trip-block-start-row tr))) trips))
-              (block2-trips (remove-if-not (lambda (tr) (= 18 (trip-block-start-row tr))) trips)))
-          (ok (= 4 (length block1-trips)))
-          (ok (= 4 (length block2-trips))))))
+  ;; multiple-blocks
+  (let* ((b1 (make-block "Monday April 20           Monday April 20"
+                         '(:dgh "SHMS") '(:dgh ("8 am" "10 am")) '(:dgh (("MM") ("MM")))))
+         (b2 (make-block ""  ; no day header = same day
+                         '(:lgh "Shrine") '(:lgh ("5 pm" "8 pm")) '(:lgh (("MK") ("MK")))))
+         (sheet (make-test-sheet b1 (block-spacer) b2))
+         (trips (vb::parse-schedule sheet)))
+    ;; 4 vehicles * 2 blocks = 8 trips
+    (expect (= 8 (length trips)))
+    ;; First block at row 3, second at row 18
+    (let ((block1-trips (remove-if-not (lambda (tr) (= 3 (trip-block-start-row tr))) trips))
+          (block2-trips (remove-if-not (lambda (tr) (= 18 (trip-block-start-row tr))) trips)))
+      (expect (= 4 (length block1-trips)))
+      (expect (= 4 (length block2-trips)))))
 
-  (testing "block-rows-follow-the-sheet"
-      ;; A block's start row is the row its header is on, not its ordinal
-      ;; times fifteen.  Two rows inserted by hand under the first block (the
-      ;; "Oct 5-11" tab had that under Sunday's first block) put the second
-      ;; block on row 20, and that is where a booking for it must be written.
-      (let* ((b1 (make-block "Sunday October 11           Sunday October 11"
-                             '(:dgh "St. Paul") '(:dgh ("11:00 am" "2:30 pm")) '(:dgh (("GL") ("GL")))))
-             (b2 (make-block "" '() '() '()))
-             (sheet (make-test-sheet b1 (block-spacer) (block-spacer) (block-spacer) b2)))
-        (ok (equal '(3 20)
+  ;; block-rows-follow-the-sheet
+  ;; A block's start row is the row its header is on, not its ordinal
+  ;; times fifteen.  Two rows inserted by hand under the first block (the
+  ;; "Oct 5-11" tab had that under Sunday's first block) put the second
+  ;; block on row 20, and that is where a booking for it must be written.
+  (let* ((b1 (make-block "Sunday October 11           Sunday October 11"
+                         '(:dgh "St. Paul") '(:dgh ("11:00 am" "2:30 pm")) '(:dgh (("GL") ("GL")))))
+         (b2 (make-block "" '() '() '()))
+         (sheet (make-test-sheet b1 (block-spacer) (block-spacer) (block-spacer) b2)))
+    (expect (equal '(3 20)
                    (remove-duplicates (mapcar #'trip-block-start-row (vb::parse-schedule sheet)))))
-        ))
+    )
 
-  (testing "day-carries-forward"
-      (let* ((b1 (make-block "Tuesday April 7           Tuesday April 7"
-                             '() '() '()))
-             (b2 (make-block "" '() '() '()))
-             (sheet (make-test-sheet b1 b2))
-             (trips (vb::parse-schedule sheet)))
-        ;; Both blocks should have "Tuesday April 7"
-        (ok (= 8 (length trips)))
-        (dolist (tr trips)
-          (ok (string= "Tuesday April 7" (trip-day tr))))))
+  ;; day-carries-forward
+  (let* ((b1 (make-block "Tuesday April 7           Tuesday April 7"
+                         '() '() '()))
+         (b2 (make-block "" '() '() '()))
+         (sheet (make-test-sheet b1 b2))
+         (trips (vb::parse-schedule sheet)))
+    ;; Both blocks should have "Tuesday April 7"
+    (expect (= 8 (length trips)))
+    (dolist (tr trips)
+      (expect (string= "Tuesday April 7" (trip-day tr)))))
 
-  (testing "no-dest-row"
-      ;; When dest row is missing (gviz drops it), parser should handle gracefully
-      ;; Simulate: header row followed directly by Dep./Ret.
-      (let* ((rows (list (list "" "" "TEST SHEET" "" "" "" "" "" "" "" "" "" "")
-                         (list "" "" "Stewards" "" "" "" "" "" "" "" "" "" "")
-                         (list "Wednesday April 8" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
-                         (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
-                         (list "" "" "" "" "" "8:35 am" "10:30 am" "" "" "" "" "" "")
-                         (list "" "" "" "" "" "MM" "MM" "" "" "" "" "" "")))
-             (trips (vb::parse-schedule rows)))
-        (let ((dgh (find :dgh trips :key #'trip-vehicle)))
-          (ok dgh)
-          (ok (string= "" (trip-destination dgh)))
-          (ok (string= "8:35 am" (trip-departure dgh)))
-          (ok (equal '("MM") (trip-dep-passengers dgh))))))
+  ;; no-dest-row
+  ;; When dest row is missing (gviz drops it), parser should handle gracefully
+  ;; Simulate: header row followed directly by Dep./Ret.
+  (let* ((rows (list (list "" "" "TEST SHEET" "" "" "" "" "" "" "" "" "" "")
+                     (list "" "" "Stewards" "" "" "" "" "" "" "" "" "" "")
+                     (list "Wednesday April 8" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
+                     (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
+                     (list "" "" "" "" "" "8:35 am" "10:30 am" "" "" "" "" "" "")
+                     (list "" "" "" "" "" "MM" "MM" "" "" "" "" "" "")))
+         (trips (vb::parse-schedule rows)))
+    (let ((dgh (find :dgh trips :key #'trip-vehicle)))
+      (expect dgh)
+      (expect (string= "" (trip-destination dgh)))
+      (expect (string= "8:35 am" (trip-departure dgh)))
+      (expect (equal '("MM") (trip-dep-passengers dgh)))))
 
-  (testing "weekday-label-row"
-      ;; The sheet keeps a weekday reminder in the Personal column (L) on the
-      ;; last row of each block.  gviz drops empty rows, so for a block with
-      ;; no destination and no times that reminder is the row found at the
-      ;; time offset.  It must not be read as a Personal departure time
-      ;; (which made /view list a PERSONAL trip departing at "Saturday" for
-      ;; every unbooked block and marked the Personal slot as taken).
-      (let* ((rows (list (list "" "" "TEST SHEET" "" "" "" "" "" "" "" "" "" "")
-                         (list "" "" "Stewards" "" "" "" "" "" "" "" "" "" "")
-                         (list "Saturday September 5" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
-                         (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
-                         (list "" "" "" "" "" "" "" "" "" "" "" "Saturday" "")
-                         (list "" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
-                         (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
-                         (list "" "" "" "" "" "" "" "" "" "" "" "Saturday" "")))
-             (trips (vb::parse-schedule rows)))
-        (ok (= 8 (length trips)))
-        (dolist (tr trips)
-          (ok (string= "Saturday September 5" (trip-day tr)))
-          (ok (string= "" (trip-destination tr)))
-          (ok (string= "" (trip-departure tr)))
-          (ok (string= "" (trip-return-time tr)))
-          (ng (trip-dep-passengers tr))
-          (ng (vb::booked-trip-p tr)))
-        ;; ... so the Personal slot is free for a new booking
-        (ok (vb::find-empty-slot trips "Saturday September 5" :personal))))
+  ;; weekday-label-row
+  ;; The sheet keeps a weekday reminder in the Personal column (L) on the
+  ;; last row of each block.  gviz drops empty rows, so for a block with
+  ;; no destination and no times that reminder is the row found at the
+  ;; time offset.  It must not be read as a Personal departure time
+  ;; (which made /view list a PERSONAL trip departing at "Saturday" for
+  ;; every unbooked block and marked the Personal slot as taken).
+  (let* ((rows (list (list "" "" "TEST SHEET" "" "" "" "" "" "" "" "" "" "")
+                     (list "" "" "Stewards" "" "" "" "" "" "" "" "" "" "")
+                     (list "Saturday September 5" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
+                     (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
+                     (list "" "" "" "" "" "" "" "" "" "" "" "Saturday" "")
+                     (list "" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")
+                     (list "" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")
+                     (list "" "" "" "" "" "" "" "" "" "" "" "Saturday" "")))
+         (trips (vb::parse-schedule rows)))
+    (expect (= 8 (length trips)))
+    (dolist (tr trips)
+      (expect (string= "Saturday September 5" (trip-day tr)))
+      (expect (string= "" (trip-destination tr)))
+      (expect (string= "" (trip-departure tr)))
+      (expect (string= "" (trip-return-time tr)))
+      (expect (not (trip-dep-passengers tr)))
+      (expect (not (vb::booked-trip-p tr))))
+    ;; ... so the Personal slot is free for a new booking
+    (expect (vb::find-empty-slot trips "Saturday September 5" :personal)))
 
-  (testing "label-row-p"
-    (ok (vb::label-row-p '("" "" "" "" "" "" "" "" "" "" "" "Saturday" "")))
-    (ok (vb::label-row-p '("" "" "" "" "" "" "" "" "" "" "" "MONDAY" "")))
-    (ok (vb::label-row-p '("Saturday September 5" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")))
-    (ok (vb::label-row-p '("" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")))
-    (ok (vb::label-row-p '("" "")))
-    (ng (vb::label-row-p '("" "" "" "" "" "8:35 am" "10:30 am" "" "" "" "" "" "")))
-    (ng (vb::label-row-p '("" "" "SHMS" "" "" "" "" "" "" "" "" "" "")))
-    (ng (vb::label-row-p '("" "" "" "" "" "MM" "" "" "" "" "" "Saturday" "")))))
+  ;; label-row-p
+  (expect (vb::label-row-p '("" "" "" "" "" "" "" "" "" "" "" "Saturday" "")))
+  (expect (vb::label-row-p '("" "" "" "" "" "" "" "" "" "" "" "MONDAY" "")))
+  (expect (vb::label-row-p '("Saturday September 5" "" "Chevy" "" "" "DGH" "" "" "LGH" "" "" "Personal" "")))
+  (expect (vb::label-row-p '("" "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret." "" "Dep." "Ret.")))
+  (expect (vb::label-row-p '("" "")))
+  (expect (not (vb::label-row-p '("" "" "" "" "" "8:35 am" "10:30 am" "" "" "" "" "" ""))))
+  (expect (not (vb::label-row-p '("" "" "SHMS" "" "" "" "" "" "" "" "" "" ""))))
+  (expect (not (vb::label-row-p '("" "" "" "" "" "MM" "" "" "" "" "" "Saturday" "")))))
 
 ;;; --- Unit tests: find-trips ---
 
@@ -321,77 +323,77 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
         (make-trip :day "Wednesday April 22" :vehicle :chevy
                    :destination "" :departure "")))
 
-(deftest find-trips
-  (testing "filter-by-day"
-    (let ((trips (sample-trips)))
-      (ok (= 2 (length (vb::find-trips trips :day "Monday"))))
-      (ok (= 1 (length (vb::find-trips trips :day "Tuesday"))))
-      (ok (= 0 (length (vb::find-trips trips :day "Thursday"))))))
+(deftest find-trips (:suite van-booking)
+  ;; filter-by-day
+  (let ((trips (sample-trips)))
+    (expect (= 2 (length (vb::find-trips trips :day "Monday"))))
+    (expect (= 1 (length (vb::find-trips trips :day "Tuesday"))))
+    (expect (= 0 (length (vb::find-trips trips :day "Thursday")))))
 
-  (testing "filter-by-destination"
-    (let ((trips (sample-trips)))
-      (ok (= 2 (length (vb::find-trips trips :destination "SHMS"))))
-      (ok (= 1 (length (vb::find-trips trips :destination "Shrine"))))))
+  ;; filter-by-destination
+  (let ((trips (sample-trips)))
+    (expect (= 2 (length (vb::find-trips trips :destination "SHMS"))))
+    (expect (= 1 (length (vb::find-trips trips :destination "Shrine")))))
 
-  (testing "filter-both"
-    (let ((trips (sample-trips)))
-      (ok (= 1 (length (vb::find-trips trips :day "Monday" :destination "SHMS"))))
-      (ok (= 0 (length (vb::find-trips trips :day "Tuesday" :destination "Shrine"))))))
+  ;; filter-both
+  (let ((trips (sample-trips)))
+    (expect (= 1 (length (vb::find-trips trips :day "Monday" :destination "SHMS"))))
+    (expect (= 0 (length (vb::find-trips trips :day "Tuesday" :destination "Shrine")))))
 
-  (testing "find-trips-case-insensitive"
-    (let ((trips (sample-trips)))
-      (ok (= 2 (length (vb::find-trips trips :destination "shms"))))
-      (ok (= 1 (length (vb::find-trips trips :day "monday" :destination "shrine"))))))
+  ;; find-trips-case-insensitive
+  (let ((trips (sample-trips)))
+    (expect (= 2 (length (vb::find-trips trips :destination "shms"))))
+    (expect (= 1 (length (vb::find-trips trips :day "monday" :destination "shrine")))))
 
-  (testing "substring-match"
-    (let ((trips (sample-trips)))
-      (ok (= 2 (length (vb::find-trips trips :day "April 20"))))
-      (ok (= 1 (length (vb::find-trips trips :destination "Shr"))))))
+  ;; substring-match
+  (let ((trips (sample-trips)))
+    (expect (= 2 (length (vb::find-trips trips :day "April 20"))))
+    (expect (= 1 (length (vb::find-trips trips :destination "Shr")))))
 
-  (testing "a-day-does-not-stop-inside-a-number"
-    ;; "April 2" is not April 20-22, and the 1st is not the 15th two weeks
-    ;; on: both tabs are read when a booking searches every week.
-    (let ((trips (append (sample-trips)
-                         (list (make-trip :day "Sunday November 1" :vehicle :dgh
-                                          :destination "SHMS")
-                               (make-trip :day "Sunday November 15" :vehicle :dgh
-                                          :destination "SHMS")))))
-      (ok (= 0 (length (vb::find-trips trips :day "April 2"))))
-      (let ((found (vb::find-trips trips :day "Sunday November 1")))
-        (ok (= 1 (length found)))
-        (ok (string= "Sunday November 1" (trip-day (first found)))))
-      (ok (= 1 (length (vb::find-trips trips :day "Sunday November 15"))))
-      ;; text after the day still matches, as long as it is not a digit
-      (ok (= 1 (length (vb::find-trips (list (make-trip :day "Thursday April 9th"))
-                                       :day "Thursday April 9"))))
-      ;; and a trip with no day is never found by one
-      (ok (= 0 (length (vb::find-trips (list (make-trip)) :day "Monday"))))))
+  ;; a-day-does-not-stop-inside-a-number
+  ;; "April 2" is not April 20-22, and the 1st is not the 15th two weeks
+  ;; on: both tabs are read when a booking searches every week.
+  (let ((trips (append (sample-trips)
+                       (list (make-trip :day "Sunday November 1" :vehicle :dgh
+                                        :destination "SHMS")
+                             (make-trip :day "Sunday November 15" :vehicle :dgh
+                                        :destination "SHMS")))))
+    (expect (= 0 (length (vb::find-trips trips :day "April 2"))))
+    (let ((found (vb::find-trips trips :day "Sunday November 1")))
+      (expect (= 1 (length found)))
+      (expect (string= "Sunday November 1" (trip-day (first found)))))
+    (expect (= 1 (length (vb::find-trips trips :day "Sunday November 15"))))
+    ;; text after the day still matches, as long as it is not a digit
+    (expect (= 1 (length (vb::find-trips (list (make-trip :day "Thursday April 9th"))
+                                         :day "Thursday April 9"))))
+    ;; and a trip with no day is never found by one
+    (expect (= 0 (length (vb::find-trips (list (make-trip)) :day "Monday")))))
 
-  (testing "no-filters"
-    (ok (= 4 (length (vb::find-trips (sample-trips))))))
+  ;; no-filters
+  (expect (= 4 (length (vb::find-trips (sample-trips)))))
 
-  (testing "empty-dest-excluded"
-    (ok (= 0 (length (vb::find-trips (sample-trips) :destination ""))))))
+  ;; empty-dest-excluded
+  (expect (= 0 (length (vb::find-trips (sample-trips) :destination "")))))
 
 ;;; --- Unit tests: find-empty-slot ---
 
 ;;; --- Unit tests: filter-new-passengers ---
 
-(deftest filter-new-passengers
-  (testing "removes-existing"
-      (ok (equal '("CG") (vb::filter-new-passengers '("MM" "DM" "CG") '("MM" "DM")))))
+(deftest filter-new-passengers (:suite van-booking)
+  ;; removes-existing
+  (expect (equal '("CG") (vb::filter-new-passengers '("MM" "DM" "CG") '("MM" "DM"))))
 
-  (testing "case-insensitive"
-      (ok (equal '() (vb::filter-new-passengers '("mm") '("MM")))))
+  ;; case-insensitive
+  (expect (equal '() (vb::filter-new-passengers '("mm") '("MM"))))
 
-  (testing "all-new"
-      (ok (equal '("A" "B") (vb::filter-new-passengers '("A" "B") '()))))
+  ;; all-new
+  (expect (equal '("A" "B") (vb::filter-new-passengers '("A" "B") '())))
 
-  (testing "all-existing"
-      (ok (equal '() (vb::filter-new-passengers '("X" "Y") '("X" "Y")))))
+  ;; all-existing
+  (expect (equal '() (vb::filter-new-passengers '("X" "Y") '("X" "Y"))))
 
-  (testing "empty-input"
-      (ok (equal '() (vb::filter-new-passengers '() '("X"))))))
+  ;; empty-input
+  (expect (equal '() (vb::filter-new-passengers '() '("X")))))
 
 (defun slot-trips ()
   "One Monday with the DGH taken and the other vehicles free."
@@ -404,40 +406,40 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
         (make-trip :day "Monday April 20" :vehicle :personal
                    :destination "" :departure "")))
 
-(deftest find-empty-slot
-  (testing "auto-priority"
-    ;; DGH is taken, should pick LGH (next in priority)
-    (let ((slot (vb::find-empty-slot (slot-trips) "Monday")))
-      (ok slot)
-      (ok (eq :lgh (trip-vehicle slot)))))
+(deftest find-empty-slot (:suite van-booking)
+  ;; auto-priority
+  ;; DGH is taken, should pick LGH (next in priority)
+  (let ((slot (vb::find-empty-slot (slot-trips) "Monday")))
+    (expect slot)
+    (expect (eq :lgh (trip-vehicle slot))))
 
-  (testing "preferred-vehicle"
-    (let ((slot (vb::find-empty-slot (slot-trips) "Monday" :chevy)))
-      (ok slot)
-      (ok (eq :chevy (trip-vehicle slot)))))
+  ;; preferred-vehicle
+  (let ((slot (vb::find-empty-slot (slot-trips) "Monday" :chevy)))
+    (expect slot)
+    (expect (eq :chevy (trip-vehicle slot))))
 
-  (testing "preferred-taken"
-    ;; DGH is taken
-    (ng (vb::find-empty-slot (slot-trips) "Monday" :dgh)))
+  ;; preferred-taken
+  ;; DGH is taken
+  (expect (not (vb::find-empty-slot (slot-trips) "Monday" :dgh)))
 
-  (testing "personal-not-auto"
-    ;; Personal should not be auto-selected even though it's empty
-    (let ((all-taken (list (make-trip :day "Monday" :vehicle :dgh
-                                      :destination "X" :departure "8")
-                           (make-trip :day "Monday" :vehicle :lgh
-                                      :destination "Y" :departure "9")
-                           (make-trip :day "Monday" :vehicle :chevy
-                                      :destination "Z" :departure "10")
-                           (make-trip :day "Monday" :vehicle :personal
-                                      :destination "" :departure ""))))
-      (ng (vb::find-empty-slot all-taken "Monday"))
-      ;; ... unless asked for explicitly
-      (ok (eq :personal (trip-vehicle (vb::find-empty-slot all-taken "Monday" :personal))))))
+  ;; personal-not-auto
+  ;; Personal should not be auto-selected even though it's empty
+  (let ((all-taken (list (make-trip :day "Monday" :vehicle :dgh
+                                    :destination "X" :departure "8")
+                         (make-trip :day "Monday" :vehicle :lgh
+                                    :destination "Y" :departure "9")
+                         (make-trip :day "Monday" :vehicle :chevy
+                                    :destination "Z" :departure "10")
+                         (make-trip :day "Monday" :vehicle :personal
+                                    :destination "" :departure ""))))
+    (expect (not (vb::find-empty-slot all-taken "Monday")))
+    ;; ... unless asked for explicitly
+    (expect (eq :personal (trip-vehicle (vb::find-empty-slot all-taken "Monday" :personal)))))
 
-  (testing "wrong-day"
-    (ng (vb::find-empty-slot (slot-trips) "Tuesday"))))
+  ;; wrong-day
+  (expect (not (vb::find-empty-slot (slot-trips) "Tuesday"))))
 
-(deftest passengers-under-a-cleared-cell
+(deftest passengers-under-a-cleared-cell (:suite van-booking)
   ;; Taking someone off a trip by clearing their cell left a gap, and the
   ;; parse stopped there: those written under it were off the trip, so the
   ;; scheduler reminded none of them.
@@ -456,22 +458,22 @@ by date, so they neither depend on the live spreadsheet's tabs nor fetch them.")
          (dgh (find :dgh trips :key #'trip-vehicle))
          (lgh (find :lgh trips :key #'trip-vehicle))
          (chevy (find :chevy trips :key #'trip-vehicle)))
-    (testing "everyone under a gap is read, at the row they are on"
-      (ok (equal '("BW" "JC" "DM") (trip-dep-passengers dgh)))
-      (ok (equal '(4 6 8) (vb::trip-dep-passenger-rows dgh)))
-      (ok (equal '(5 7 9 10 11 12 13) (vb::trip-dep-open-rows dgh)))
-      (ok (equal '("BW" "JC") (trip-ret-passengers dgh)))
-      (ok (equal '(4 7) (vb::trip-ret-passenger-rows dgh))))
-    (testing "a note under a gap is nobody, and nobody drives"
-      (ok (equal '() (trip-dep-passengers lgh))))
-    (testing "the rows under a tab's last block are no passengers"
-      (ok (equal '() (trip-dep-passengers chevy)))
-      (ok (equal '() (trip-ret-passengers chevy))))
-    (testing "the scheduler's lookups find them"
-      (ok (equal (list dgh) (vb::trips-for-passenger-today "DM" trips)))
-      (ok (equal (list dgh) (vb::trips-for-return-passenger-today "JC" trips)))
-      (ok (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC, DM are passengers."
-                   (vb::remind-departure dgh))))))
+    ;; everyone under a gap is read, at the row they are on
+    (expect (equal '("BW" "JC" "DM") (trip-dep-passengers dgh)))
+    (expect (equal '(4 6 8) (vb::trip-dep-passenger-rows dgh)))
+    (expect (equal '(5 7 9 10 11 12 13) (vb::trip-dep-open-rows dgh)))
+    (expect (equal '("BW" "JC") (trip-ret-passengers dgh)))
+    (expect (equal '(4 7) (vb::trip-ret-passenger-rows dgh)))
+    ;; a note under a gap is nobody, and nobody drives
+    (expect (equal '() (trip-dep-passengers lgh)))
+    ;; the rows under a tab's last block are no passengers
+    (expect (equal '() (trip-dep-passengers chevy)))
+    (expect (equal '() (trip-ret-passengers chevy)))
+    ;; the scheduler's lookups find them
+    (expect (equal (list dgh) (vb::trips-for-passenger-today "DM" trips)))
+    (expect (equal (list dgh) (vb::trips-for-return-passenger-today "JC" trips)))
+    (expect (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC, DM are passengers."
+                     (vb::remind-departure dgh)))))
 
 ;;; --- Unit tests: print-trip ---
 
@@ -502,125 +504,125 @@ of them made."
     (reverse writes)))
 
 
-(deftest add-passengers-dedup
+(deftest add-passengers-dedup (:suite van-booking)
     ;; The writer itself, called directly: ADD-PASSENGERS re-reads the sheet
     ;; and refuses conflicts before delegating here, and that is covered by
     ;; CONFLICT-TESTS.
-  (testing "skips-dep-duplicates"
-      ;; MM and DM already in dep; CG is new → only CG written to dep
-      (let ((original (symbol-function 'vb::write-range))
-            (dep-written :not-called))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::write-range)
-                     (lambda (range values &key sheet-name)
-                       (declare (ignore sheet-name))
-                       (when (search "F" range)
-                         (setf dep-written (mapcar #'car values)))))
-               (let ((trip (parsed-trip :dgh '("MM" "DM") '())))
-                 (vb::write-passengers trip '("MM" "DM" "CG"))
-                 (ok (equal '("CG") dep-written))))
-          (setf (symbol-function 'vb::write-range) original))))
+  ;; skips-dep-duplicates
+  ;; MM and DM already in dep; CG is new → only CG written to dep
+  (let ((original (symbol-function 'vb::write-range))
+        (dep-written :not-called))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::write-range)
+                 (lambda (range values &key sheet-name)
+                   (declare (ignore sheet-name))
+                   (when (search "F" range)
+                     (setf dep-written (mapcar #'car values)))))
+           (let ((trip (parsed-trip :dgh '("MM" "DM") '())))
+             (vb::write-passengers trip '("MM" "DM" "CG"))
+             (expect (equal '("CG") dep-written))))
+      (setf (symbol-function 'vb::write-range) original)))
 
-  (testing "skips-ret-duplicates"
-      ;; MM already in ret; CG is new → only CG written to ret
-      (let ((original (symbol-function 'vb::write-range))
-            (ret-written :not-called))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::write-range)
-                     (lambda (range values &key sheet-name)
-                       (declare (ignore sheet-name))
-                       (when (search "G" range)
-                         (setf ret-written (mapcar #'car values)))))
-               (let ((trip (parsed-trip :dgh '() '("MM"))))
-                 (vb::write-passengers trip '("MM" "CG"))
-                 (ok (equal '("CG") ret-written))))
-          (setf (symbol-function 'vb::write-range) original))))
+  ;; skips-ret-duplicates
+  ;; MM already in ret; CG is new → only CG written to ret
+  (let ((original (symbol-function 'vb::write-range))
+        (ret-written :not-called))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::write-range)
+                 (lambda (range values &key sheet-name)
+                   (declare (ignore sheet-name))
+                   (when (search "G" range)
+                     (setf ret-written (mapcar #'car values)))))
+           (let ((trip (parsed-trip :dgh '() '("MM"))))
+             (vb::write-passengers trip '("MM" "CG"))
+             (expect (equal '("CG") ret-written))))
+      (setf (symbol-function 'vb::write-range) original)))
 
-  (testing "skips-all-when-fully-present"
-      ;; MM in both dep and ret → zero writes
-      (let ((original (symbol-function 'vb::write-range))
-            (write-count 0))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::write-range)
-                     (lambda (range values &key sheet-name)
-                       (declare (ignore range values sheet-name))
-                       (incf write-count)))
-               (let ((trip (parsed-trip :dgh '("MM") '("MM"))))
-                 (vb::write-passengers trip '("MM"))
-                 (ok (= 0 write-count))))
-          (setf (symbol-function 'vb::write-range) original))))
+  ;; skips-all-when-fully-present
+  ;; MM in both dep and ret → zero writes
+  (let ((original (symbol-function 'vb::write-range))
+        (write-count 0))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::write-range)
+                 (lambda (range values &key sheet-name)
+                   (declare (ignore range values sheet-name))
+                   (incf write-count)))
+           (let ((trip (parsed-trip :dgh '("MM") '("MM"))))
+             (vb::write-passengers trip '("MM"))
+             (expect (= 0 write-count))))
+      (setf (symbol-function 'vb::write-range) original)))
 
-  (testing "case-insensitive-dedup"
-      ;; "mm" matches "MM" already in dep → only CG written to dep
-      (let ((original (symbol-function 'vb::write-range))
-            (dep-written :not-called))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::write-range)
-                     (lambda (range values &key sheet-name)
-                       (declare (ignore sheet-name))
-                       (when (search "F" range)
-                         (setf dep-written (mapcar #'car values)))))
-               (let ((trip (parsed-trip :dgh '("MM") '())))
-                 (vb::write-passengers trip '("mm" "CG"))
-                 (ok (equal '("CG") dep-written))))
-          (setf (symbol-function 'vb::write-range) original))))
+  ;; case-insensitive-dedup
+  ;; "mm" matches "MM" already in dep → only CG written to dep
+  (let ((original (symbol-function 'vb::write-range))
+        (dep-written :not-called))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::write-range)
+                 (lambda (range values &key sheet-name)
+                   (declare (ignore sheet-name))
+                   (when (search "F" range)
+                     (setf dep-written (mapcar #'car values)))))
+           (let ((trip (parsed-trip :dgh '("MM") '())))
+             (vb::write-passengers trip '("mm" "CG"))
+             (expect (equal '("CG") dep-written))))
+      (setf (symbol-function 'vb::write-range) original)))
 
-  (testing "returns-trip"
-      ;; Return value should be the trip regardless
-      (let ((original (symbol-function 'vb::write-range)))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::write-range)
-                     (lambda (range values &key sheet-name)
-                       (declare (ignore range values sheet-name))))
-               (let* ((trip (parsed-trip :dgh '() '()))
-                      (result (vb::write-passengers trip '("MM"))))
-                 (ok (eq trip result))))
-          (setf (symbol-function 'vb::write-range) original)))))
+  ;; returns-trip
+  ;; Return value should be the trip regardless
+  (let ((original (symbol-function 'vb::write-range)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::write-range)
+                 (lambda (range values &key sheet-name)
+                   (declare (ignore range values sheet-name))))
+           (let* ((trip (parsed-trip :dgh '() '()))
+                  (result (vb::write-passengers trip '("MM"))))
+             (expect (eq trip result))))
+      (setf (symbol-function 'vb::write-range) original))))
 
-(deftest write-passengers-around-gaps
+(deftest write-passengers-around-gaps (:suite van-booking)
   ;; Someone taken off a trip leaves a blank cell among its passengers.
   ;; Newcomers fill such a gap before going under the last passenger, and
   ;; nobody below the gap is written over: appending at the first passenger
   ;; row plus the count, as the writer did, wrote over JC here.
-  (testing "a newcomer fills the gap, and JC below it stays"
-    (ok (equal '(("F8:F8" (("DM"))) ("G8:G8" (("DM"))))
-               (recorded-writes
-                (lambda () (vb::write-passengers
-                            (parsed-trip :dgh '("BW" "" "JC") '("BW" "" "JC"))
-                            '("DM")))))))
-  (testing "the gap first, then under the last passenger, one write per run of rows"
-    (ok (equal '(("F8:F8" (("DM"))) ("F10:F11" (("GG") ("CG")))
-                 ("G7:G9" (("DM") ("GG") ("CG"))))
-               (recorded-writes
-                (lambda () (vb::write-passengers
-                            (parsed-trip :dgh '("BW" "" "JC") '())
-                            '("DM" "GG" "CG")))))))
-  (testing "a blank row above the first passenger is left: the first drives"
-    (ok (equal '(("F9:F9" (("DM"))) ("G7:G7" (("DM"))))
-               (recorded-writes
-                (lambda () (vb::write-passengers
-                            (parsed-trip :dgh '("" "BW") '())
-                            '("DM")))))))
-  (testing "a note is not written over"
-    (ok (equal '(("F7:F7" (("DM"))) ("F9:F9" (("GG"))) ("G7:G8" (("DM") ("GG"))))
-               (recorded-writes
-                (lambda () (vb::write-passengers
-                            (parsed-trip :dgh '("" "unavailable") '())
-                            '("DM" "GG")))))))
-  (testing "no blank row left: nothing is written and nobody is added"
-    (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
-           (trip (parsed-trip :dgh ten '()))
-           (result :not-called))
-      (ok (equal '() (recorded-writes
-                      (lambda () (setf result (vb::write-passengers trip '("DM")))))))
-      (ng result))))
+  ;; a newcomer fills the gap, and JC below it stays
+  (expect (equal '(("F8:F8" (("DM"))) ("G8:G8" (("DM"))))
+                 (recorded-writes
+                  (lambda () (vb::write-passengers
+                              (parsed-trip :dgh '("BW" "" "JC") '("BW" "" "JC"))
+                              '("DM"))))))
+  ;; the gap first, then under the last passenger, one write per run of rows
+  (expect (equal '(("F8:F8" (("DM"))) ("F10:F11" (("GG") ("CG")))
+                   ("G7:G9" (("DM") ("GG") ("CG"))))
+                 (recorded-writes
+                  (lambda () (vb::write-passengers
+                              (parsed-trip :dgh '("BW" "" "JC") '())
+                              '("DM" "GG" "CG"))))))
+  ;; a blank row above the first passenger is left: the first drives
+  (expect (equal '(("F9:F9" (("DM"))) ("G7:G7" (("DM"))))
+                 (recorded-writes
+                  (lambda () (vb::write-passengers
+                              (parsed-trip :dgh '("" "BW") '())
+                              '("DM"))))))
+  ;; a note is not written over
+  (expect (equal '(("F7:F7" (("DM"))) ("F9:F9" (("GG"))) ("G7:G8" (("DM") ("GG"))))
+                 (recorded-writes
+                  (lambda () (vb::write-passengers
+                              (parsed-trip :dgh '("" "unavailable") '())
+                              '("DM" "GG"))))))
+  ;; no blank row left: nothing is written and nobody is added
+  (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
+         (trip (parsed-trip :dgh ten '()))
+         (result :not-called))
+    (expect (equal '() (recorded-writes
+                        (lambda () (setf result (vb::write-passengers trip '("DM")))))))
+    (expect (not result))))
 
-(deftest write-booking-around-a-note
+(deftest write-booking-around-a-note (:suite van-booking)
   ;; An empty vehicle can carry a note in its passenger rows: the LGH of
   ;; Wednesday December 2's second block on the "Nov 30-Dec 6" tab had
   ;; "unavailable" on its fourth.  A booking wrote its passengers from the
@@ -630,102 +632,102 @@ of them made."
                 (lambda ()
                   (vb::write-booking slot "Monday" "Shrine" "5:00 pm" "8:00 pm"
                                      passengers :verify nil)))))
-    (testing "the passengers go round the note"
-      (ok (equal '(("I4" (("Shrine"))) ("I6" (("5:00 pm"))) ("J6" (("8:00 pm")))
-                   ("I7:I9" (("BW") ("DM") ("CG"))) ("I11:I11" (("JC")))
-                   ("J7:J10" (("BW") ("DM") ("CG") ("JC"))))
-                 (recorded-writes (funcall book slot '("BW" "DM" "CG" "JC"))))))
-    (testing "more than fit: nothing is written, the destination neither"
-      (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
-             (result :not-called))
-        (ok (equal '() (recorded-writes
-                        (lambda () (setf result (funcall (funcall book slot ten)))))))
-        (ng result)))))
+    ;; the passengers go round the note
+    (expect (equal '(("I4" (("Shrine"))) ("I6" (("5:00 pm"))) ("J6" (("8:00 pm")))
+                     ("I7:I9" (("BW") ("DM") ("CG"))) ("I11:I11" (("JC")))
+                     ("J7:J10" (("BW") ("DM") ("CG") ("JC"))))
+                   (recorded-writes (funcall book slot '("BW" "DM" "CG" "JC")))))
+    ;; more than fit: nothing is written, the destination neither
+    (let* ((ten '("AA" "BB" "CC" "DD" "EE" "FF" "GG" "HH" "II" "JJ"))
+           (result :not-called))
+      (expect (equal '() (recorded-writes
+                          (lambda () (setf result (funcall (funcall book slot ten)))))))
+      (expect (not result)))))
 
-(deftest print-trip
-  (testing "basic-format"
-      (let* ((tr (make-trip :day "Monday April 20" :vehicle :dgh
-                            :destination "SHMS" :departure "8:35 am"
-                            :return-time "10:30 am"
-                            :dep-passengers '("MM" "DM")
-                            :sheet-name "Apr 20-26"))
-             (output (with-output-to-string (s) (vb::print-trip tr s))))
-        (ok (search "Monday April 20" output))
-        (ok (search "DGH" output))
-        (ok (search "SHMS" output))
-        (ok (search "8:35 am" output))
-        (ok (search "MM, DM" output))
-        (ok (search "Apr 20-26" output))))
+(deftest print-trip (:suite van-booking)
+  ;; basic-format
+  (let* ((tr (make-trip :day "Monday April 20" :vehicle :dgh
+                        :destination "SHMS" :departure "8:35 am"
+                        :return-time "10:30 am"
+                        :dep-passengers '("MM" "DM")
+                        :sheet-name "Apr 20-26"))
+         (output (with-output-to-string (s) (vb::print-trip tr s))))
+    (expect (search "Monday April 20" output))
+    (expect (search "DGH" output))
+    (expect (search "SHMS" output))
+    (expect (search "8:35 am" output))
+    (expect (search "MM, DM" output))
+    (expect (search "Apr 20-26" output)))
 
-  (testing "no-sheet-name"
-      (let* ((tr (make-trip :day "Monday" :vehicle :lgh
-                            :destination "X" :departure "9 am"
-                            :return-time "11 am"
-                            :dep-passengers '()
-                            :sheet-name nil))
-             (output (with-output-to-string (s) (vb::print-trip tr s))))
-        (ng (search "[" output)))))
+  ;; no-sheet-name
+  (let* ((tr (make-trip :day "Monday" :vehicle :lgh
+                        :destination "X" :departure "9 am"
+                        :return-time "11 am"
+                        :dep-passengers '()
+                        :sheet-name nil))
+         (output (with-output-to-string (s) (vb::print-trip tr s))))
+    (expect (not (search "[" output)))))
 
 ;;; --- Run all tests ---
 
-(deftest date-key
-  (ok (= 20260420 (vb::date-key (bn:parse-day "April 20 2026"))))
-  (ok (= 20260101 (vb::date-key (bn:parse-day "January 1 2026"))))
-  (ok (= 20251231 (vb::date-key (bn:parse-day "December 31 2025")))))
+(deftest date-key (:suite van-booking)
+  (expect (= 20260420 (vb::date-key (bn:parse-day "April 20 2026"))))
+  (expect (= 20260101 (vb::date-key (bn:parse-day "January 1 2026"))))
+  (expect (= 20251231 (vb::date-key (bn:parse-day "December 31 2025")))))
 
-(deftest parse-week-range
-  (testing "single-month"
-    (let ((year (local-time:timestamp-year (bn:today))))
-      (multiple-value-bind (start end) (vb::parse-week-range "Apr 20-26")
-        (ok (= (+ (* year 10000) 420) start))
-        (ok (= (+ (* year 10000) 426) end)))))
-  (testing "cross-month"
-    (let ((year (local-time:timestamp-year (bn:today))))
-      (multiple-value-bind (start end) (vb::parse-week-range "Mar 30-Apr 5 (Holy wk)")
-        (ok (= (+ (* year 10000) 330) start))
-        (ok (= (+ (* year 10000) 405) end)))))
-  (testing "trailing-whitespace"
-    (let ((year (local-time:timestamp-year (bn:today))))
-      (multiple-value-bind (start end) (vb::parse-week-range "Apr 13-19 ")
-        (ok (= (+ (* year 10000) 413) start))
-        (ok (= (+ (* year 10000) 419) end)))))
-  (testing "parse-week-range-no-match"
-    (multiple-value-bind (start end) (vb::parse-week-range "garbage")
-      (ng start)
-      (ng end))
-    ;; Right shape but the month word is not a month (a helper tab, say)
-    (multiple-value-bind (start end) (vb::parse-week-range "Week 1-2")
-      (ng start)
-      (ng end))))
+(deftest parse-week-range (:suite van-booking)
+  ;; single-month
+  (let ((year (local-time:timestamp-year (bn:today))))
+    (multiple-value-bind (start end) (vb::parse-week-range "Apr 20-26")
+      (expect (= (+ (* year 10000) 420) start))
+      (expect (= (+ (* year 10000) 426) end))))
+  ;; cross-month
+  (let ((year (local-time:timestamp-year (bn:today))))
+    (multiple-value-bind (start end) (vb::parse-week-range "Mar 30-Apr 5 (Holy wk)")
+      (expect (= (+ (* year 10000) 330) start))
+      (expect (= (+ (* year 10000) 405) end))))
+  ;; trailing-whitespace
+  (let ((year (local-time:timestamp-year (bn:today))))
+    (multiple-value-bind (start end) (vb::parse-week-range "Apr 13-19 ")
+      (expect (= (+ (* year 10000) 413) start))
+      (expect (= (+ (* year 10000) 419) end))))
+  ;; parse-week-range-no-match
+  (multiple-value-bind (start end) (vb::parse-week-range "garbage")
+    (expect (not start))
+    (expect (not end)))
+  ;; Right shape but the month word is not a month (a helper tab, say)
+  (multiple-value-bind (start end) (vb::parse-week-range "Week 1-2")
+    (expect (not start))
+    (expect (not end))))
 
-(deftest find-week-sheet
+(deftest find-week-sheet (:suite van-booking)
   ;; Each child pins VB::*WEEKS* to *SAMPLE-WEEKS* so the lookup is
   ;; deterministic and never fetches the live tab list.
-  (testing "mid-week-match"
-    (let* ((vb::*weeks* *sample-weeks*)
-           (year (local-time:timestamp-year (bn:today)))
-           (target (bn:parse-day (format nil "April 22 ~D" year))))
-      (ok (string= "Apr 20-26" (vb::find-week-sheet target)))))
-  (testing "boundary-match-start"
-    (let* ((vb::*weeks* *sample-weeks*)
-           (year (local-time:timestamp-year (bn:today)))
-           (target (bn:parse-day (format nil "April 20 ~D" year))))
-      (ok (string= "Apr 20-26" (vb::find-week-sheet target)))))
-  (testing "boundary-match-end"
-    (let* ((vb::*weeks* *sample-weeks*)
-           (year (local-time:timestamp-year (bn:today)))
-           (target (bn:parse-day (format nil "April 26 ~D" year))))
-      (ok (string= "Apr 20-26" (vb::find-week-sheet target)))))
-  (testing "cross-month-match"
-    (let* ((vb::*weeks* *sample-weeks*)
-           (year (local-time:timestamp-year (bn:today)))
-           (target (bn:parse-day (format nil "April 1 ~D" year))))
-      (ok (string= "Mar 30-Apr 5 (Holy wk)" (vb::find-week-sheet target)))))
-  (testing "find-week-sheet-no-match"
-    (let* ((vb::*weeks* *sample-weeks*)
-           (year (local-time:timestamp-year (bn:today)))
-           (target (bn:parse-day (format nil "December 25 ~D" year))))
-      (ng (vb::find-week-sheet target)))))
+  ;; mid-week-match
+  (let* ((vb::*weeks* *sample-weeks*)
+         (year (local-time:timestamp-year (bn:today)))
+         (target (bn:parse-day (format nil "April 22 ~D" year))))
+    (expect (string= "Apr 20-26" (vb::find-week-sheet target))))
+  ;; boundary-match-start
+  (let* ((vb::*weeks* *sample-weeks*)
+         (year (local-time:timestamp-year (bn:today)))
+         (target (bn:parse-day (format nil "April 20 ~D" year))))
+    (expect (string= "Apr 20-26" (vb::find-week-sheet target))))
+  ;; boundary-match-end
+  (let* ((vb::*weeks* *sample-weeks*)
+         (year (local-time:timestamp-year (bn:today)))
+         (target (bn:parse-day (format nil "April 26 ~D" year))))
+    (expect (string= "Apr 20-26" (vb::find-week-sheet target))))
+  ;; cross-month-match
+  (let* ((vb::*weeks* *sample-weeks*)
+         (year (local-time:timestamp-year (bn:today)))
+         (target (bn:parse-day (format nil "April 1 ~D" year))))
+    (expect (string= "Mar 30-Apr 5 (Holy wk)" (vb::find-week-sheet target))))
+  ;; find-week-sheet-no-match
+  (let* ((vb::*weeks* *sample-weeks*)
+         (year (local-time:timestamp-year (bn:today)))
+         (target (bn:parse-day (format nil "December 25 ~D" year))))
+    (expect (not (vb::find-week-sheet target)))))
 
 (defun call-with-mock-read-sheet (rows thunk)
   "Run THUNK with vb::read-sheet stubbed to return ROWS whatever sheet is asked for."
@@ -739,328 +741,328 @@ of them made."
            (funcall thunk))
       (setf (symbol-function 'vb::read-sheet) original))))
 
-(deftest remind-driver-tests
+(deftest remind-driver-tests (:suite van-booking)
   ;; Each child pins VB::*WEEKS* to *SAMPLE-WEEKS* (which cover April 22) so
   ;; the sheet lookup is deterministic and never fetches the live tab list.
-  (testing "golden-path-multi-passenger"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "X location")
-                                '(:dgh ("12:00 pm" "2:00 pm"))
-                                '(:dgh (("BW" "CG" "GG") ("BW" "CG" "GG")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "BW" "April 22")))
-                                       (ok (search "BW is the driver" result))
-                                       ;; the vehicle to be driven is named
-                                       (ok (search "BW is the driver of the DGH for a trip to X location departing at 12:00 pm"
+  ;; golden-path-multi-passenger
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "X location")
+                            '(:dgh ("12:00 pm" "2:00 pm"))
+                            '(:dgh (("BW" "CG" "GG") ("BW" "CG" "GG")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "BW" "April 22")))
+                                   (expect (search "BW is the driver" result))
+                                   ;; the vehicle to be driven is named
+                                   (expect (search "BW is the driver of the DGH for a trip to X location departing at 12:00 pm"
                                                    result))
-                                       (ok (search "X location" result))
-                                       (ok (search "12:00 pm" result))
-                                       (ok (search "CG, GG are passengers" result)))))))
+                                   (expect (search "X location" result))
+                                   (expect (search "12:00 pm" result))
+                                   (expect (search "CG, GG are passengers" result))))))
 
-  (testing "single-other-passenger-grammar"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "Pool")
-                                '(:dgh ("8:00 am" "10:00 am"))
-                                '(:dgh (("BW" "CG") ("BW" "CG")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "BW" "April 22")))
-                                       (ok (search "CG is a passenger" result))
-                                       (ng (search "are passengers" result)))))))
+  ;; single-other-passenger-grammar
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "Pool")
+                            '(:dgh ("8:00 am" "10:00 am"))
+                            '(:dgh (("BW" "CG") ("BW" "CG")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "BW" "April 22")))
+                                   (expect (search "CG is a passenger" result))
+                                   (expect (not (search "are passengers" result)))))))
 
-  (testing "no-other-passengers-clause"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "SHMS")
-                                '(:dgh ("12:35 pm" "2:35 pm"))
-                                '(:dgh (("BW") ("BW")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "BW" "April 22")))
-                                       (ok (search "with no other passengers" result)))))))
+  ;; no-other-passengers-clause
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "SHMS")
+                            '(:dgh ("12:35 pm" "2:35 pm"))
+                            '(:dgh (("BW") ("BW")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "BW" "April 22")))
+                                   (expect (search "with no other passengers" result))))))
 
-  (testing "multiple-trips-same-day"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (b1 (make-block (format nil "~A           ~A" day-str day-str)
-                             '(:dgh "SHMS")
-                             '(:dgh ("12:35 pm" "2:35 pm"))
-                             '(:dgh (("BW") ("BW")))))
-             (b2 (make-block ""
-                             '(:lgh "Shrine")
-                             '(:lgh ("5:35 pm" "8:00 pm"))
-                             '(:lgh (("BW" "CG") ("BW" "CG")))))
-             (sheet (make-test-sheet b1 b2)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "BW" "April 22")))
-                                       (ok (search "SHMS" result))
-                                       (ok (search "Shrine" result))
-                                       ;; each trip with its own vehicle
-                                       (ok (search "of the DGH for a trip to SHMS" result))
-                                       (ok (search "of the LGH for a trip to Shrine" result))
-                                       (ok (search "12:35 pm" result))
-                                       (ok (search "5:35 pm" result))
-                                       (ok (search "CG is a passenger" result)))))))
+  ;; multiple-trips-same-day
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (b1 (make-block (format nil "~A           ~A" day-str day-str)
+                         '(:dgh "SHMS")
+                         '(:dgh ("12:35 pm" "2:35 pm"))
+                         '(:dgh (("BW") ("BW")))))
+         (b2 (make-block ""
+                         '(:lgh "Shrine")
+                         '(:lgh ("5:35 pm" "8:00 pm"))
+                         '(:lgh (("BW" "CG") ("BW" "CG")))))
+         (sheet (make-test-sheet b1 b2)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "BW" "April 22")))
+                                   (expect (search "SHMS" result))
+                                   (expect (search "Shrine" result))
+                                   ;; each trip with its own vehicle
+                                   (expect (search "of the DGH for a trip to SHMS" result))
+                                   (expect (search "of the LGH for a trip to Shrine" result))
+                                   (expect (search "12:35 pm" result))
+                                   (expect (search "5:35 pm" result))
+                                   (expect (search "CG is a passenger" result))))))
 
-  (testing "driver-not-first-is-not-driver"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "SHMS")
-                                '(:dgh ("8:00 am" "10:00 am"))
-                                '(:dgh (("MM" "BW") ("MM" "BW")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "BW" "April 22")))
-                                       (ok (search "BW is not driving" result))
-                                       (ok (search day-str result)))))))
+  ;; driver-not-first-is-not-driver
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "SHMS")
+                            '(:dgh ("8:00 am" "10:00 am"))
+                            '(:dgh (("MM" "BW") ("MM" "BW")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "BW" "April 22")))
+                                   (expect (search "BW is not driving" result))
+                                   (expect (search day-str result))))))
 
-  (testing "driver-match-case-insensitive"
-      (let* ((vb::*weeks* *sample-weeks*)
-             (day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "SHMS")
-                                '(:dgh ("8:00 am" "10:00 am"))
-                                '(:dgh (("BW") ("BW")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((result (remind-driver "bw" "April 22")))
-                                       ;; named as the sheet spells it
-                                       (ok (search "BW is the driver" result)))))))
+  ;; driver-match-case-insensitive
+  (let* ((vb::*weeks* *sample-weeks*)
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "SHMS")
+                            '(:dgh ("8:00 am" "10:00 am"))
+                            '(:dgh (("BW") ("BW")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((result (remind-driver "bw" "April 22")))
+                                   ;; named as the sheet spells it
+                                   (expect (search "BW is the driver" result))))))
 
-  (testing "no-sheet-covers-day"
-      (let ((vb::*weeks* *sample-weeks*)
-            (called nil))
-        (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
-                                                  (declare (ignore sheet-name))
-                                                  (setf called t)
-                                                  nil)))
-          (let* ((year (local-time:timestamp-year (bn:today)))
-                 (result (remind-driver
-                          "BW" (format nil "December 25 ~D" year))))
-            (ok (search "No schedule sheet covers" result))
-            (ng called))))))
+  ;; no-sheet-covers-day
+  (let ((vb::*weeks* *sample-weeks*)
+        (called nil))
+    (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
+                                              (declare (ignore sheet-name))
+                                              (setf called t)
+                                              nil)))
+      (let* ((year (local-time:timestamp-year (bn:today)))
+             (result (remind-driver
+                      "BW" (format nil "December 25 ~D" year))))
+        (expect (search "No schedule sheet covers" result))
+        (expect (not called))))))
 
-(deftest view-schedule-tests
-  (testing "split-range-phrase"
-    (multiple-value-bind (s e) (vb::split-range-phrase "today")
-      (ok (string= "today" s))
-      (ok (string= "today" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "tomorrow through Friday")
-      (ok (string= "tomorrow" s))
-      (ok (string= "Friday" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to Apr 26")
-      (ok (string= "Apr 20" s))
-      (ok (string= "Apr 26" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 - Apr 26")
-      (ok (string= "Apr 20" s))
-      (ok (string= "Apr 26" e)))
-    ;; case-insensitive
-    (multiple-value-bind (s e) (vb::split-range-phrase "Monday TO Friday")
-      (ok (string= "Monday" s))
-      (ok (string= "Friday" e)))
-    ;; only the first separator splits (limit 2)
-    (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to Apr 26 to Apr 30")
-      (ok (string= "Apr 20" s))
-      (ok (string= "Apr 26 to Apr 30" e)))
-    ;; "and" / "&" join two periods (the /help example "this week and next week")
-    (multiple-value-bind (s e) (vb::split-range-phrase "this week and next week")
-      (ok (string= "this week" s))
-      (ok (string= "next week" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "Saturday & Sunday")
-      (ok (string= "Saturday" s))
-      (ok (string= "Sunday" e)))
-    ;; a period on its own is not split
-    (multiple-value-bind (s e) (vb::split-range-phrase "next week")
-      (ok (string= "next week" s))
-      (ok (string= "next week" e)))
-    ;; the sheet's own compact shape: a bare hyphen splits, and the month
-    ;; named once carries to the side that omits it ("/view sept 19-22")
-    (multiple-value-bind (s e) (vb::split-range-phrase "sept 19-22")
-      (ok (string= "sept 19" s))
-      (ok (string= "sept 22" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "September 19-22")
-      (ok (string= "September 19" s))
-      (ok (string= "September 22" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "Mar 30-Apr 5")
-      (ok (string= "Mar 30" s))
-      (ok (string= "Apr 5" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "19-22 sept")
-      (ok (string= "sept 19" s))
-      (ok (string= "sept 22" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "22nd-25th September")
-      (ok (string= "September 22nd" s))
-      (ok (string= "September 25th" e)))
-    ;; the month also carries across a spaced separator
-    (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 - 26")
-      (ok (string= "Apr 20" s))
-      (ok (string= "Apr 26" e)))
-    (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to 26")
-      (ok (string= "Apr 20" s))
-      (ok (string= "Apr 26" e)))
-    ;; an en dash typed by a phone keyboard reads as a hyphen
-    (multiple-value-bind (s e)
-        (vb::split-range-phrase (format nil "Sept 19~a22" (code-char 8211)))
-      (ok (string= "Sept 19" s))
-      (ok (string= "Sept 22" e)))
-    ;; numbers with no month are times far more often than dates: left whole
-    (multiple-value-bind (s e) (vb::split-range-phrase "8-10")
-      (ok (string= "8-10" s))
-      (ok (string= "8-10" e))))
+(deftest view-schedule-tests (:suite van-booking)
+  ;; split-range-phrase
+  (multiple-value-bind (s e) (vb::split-range-phrase "today")
+    (expect (string= "today" s))
+    (expect (string= "today" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "tomorrow through Friday")
+    (expect (string= "tomorrow" s))
+    (expect (string= "Friday" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to Apr 26")
+    (expect (string= "Apr 20" s))
+    (expect (string= "Apr 26" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 - Apr 26")
+    (expect (string= "Apr 20" s))
+    (expect (string= "Apr 26" e)))
+  ;; case-insensitive
+  (multiple-value-bind (s e) (vb::split-range-phrase "Monday TO Friday")
+    (expect (string= "Monday" s))
+    (expect (string= "Friday" e)))
+  ;; only the first separator splits (limit 2)
+  (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to Apr 26 to Apr 30")
+    (expect (string= "Apr 20" s))
+    (expect (string= "Apr 26 to Apr 30" e)))
+  ;; "and" / "&" join two periods (the /help example "this week and next week")
+  (multiple-value-bind (s e) (vb::split-range-phrase "this week and next week")
+    (expect (string= "this week" s))
+    (expect (string= "next week" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "Saturday & Sunday")
+    (expect (string= "Saturday" s))
+    (expect (string= "Sunday" e)))
+  ;; a period on its own is not split
+  (multiple-value-bind (s e) (vb::split-range-phrase "next week")
+    (expect (string= "next week" s))
+    (expect (string= "next week" e)))
+  ;; the sheet's own compact shape: a bare hyphen splits, and the month
+  ;; named once carries to the side that omits it ("/view sept 19-22")
+  (multiple-value-bind (s e) (vb::split-range-phrase "sept 19-22")
+    (expect (string= "sept 19" s))
+    (expect (string= "sept 22" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "September 19-22")
+    (expect (string= "September 19" s))
+    (expect (string= "September 22" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "Mar 30-Apr 5")
+    (expect (string= "Mar 30" s))
+    (expect (string= "Apr 5" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "19-22 sept")
+    (expect (string= "sept 19" s))
+    (expect (string= "sept 22" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "22nd-25th September")
+    (expect (string= "September 22nd" s))
+    (expect (string= "September 25th" e)))
+  ;; the month also carries across a spaced separator
+  (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 - 26")
+    (expect (string= "Apr 20" s))
+    (expect (string= "Apr 26" e)))
+  (multiple-value-bind (s e) (vb::split-range-phrase "Apr 20 to 26")
+    (expect (string= "Apr 20" s))
+    (expect (string= "Apr 26" e)))
+  ;; an en dash typed by a phone keyboard reads as a hyphen
+  (multiple-value-bind (s e)
+      (vb::split-range-phrase (format nil "Sept 19~a22" (code-char 8211)))
+    (expect (string= "Sept 19" s))
+    (expect (string= "Sept 22" e)))
+  ;; numbers with no month are times far more often than dates: left whole
+  (multiple-value-bind (s e) (vb::split-range-phrase "8-10")
+    (expect (string= "8-10" s))
+    (expect (string= "8-10" e)))
 
-  (testing "trip-date-key"
-    (let ((year (local-time:timestamp-year (bn:today))))
-      ;; Standard trip-day format: "DayOfWeek MonthName Day"
-      (ok (= (+ (* year 10000) 420)
-             (vb::trip-date-key (make-trip :day "Monday April 20"))))
-      (ok (= (+ (* year 10000) 1225)
-             (vb::trip-date-key (make-trip :day "Friday December 25")))))
-    ;; Blank day → NIL
-    (ng (vb::trip-date-key (make-trip :day "")))
-    (ng (vb::trip-date-key (make-trip :day nil)))
-    ;; Unparseable → NIL (graceful failure)
-    (ng (vb::trip-date-key (make-trip :day "garbage words here"))))
+  ;; trip-date-key
+  (let ((year (local-time:timestamp-year (bn:today))))
+    ;; Standard trip-day format: "DayOfWeek MonthName Day"
+    (expect (= (+ (* year 10000) 420)
+               (vb::trip-date-key (make-trip :day "Monday April 20"))))
+    (expect (= (+ (* year 10000) 1225)
+               (vb::trip-date-key (make-trip :day "Friday December 25")))))
+  ;; Blank day → NIL
+  (expect (not (vb::trip-date-key (make-trip :day ""))))
+  (expect (not (vb::trip-date-key (make-trip :day nil))))
+  ;; Unparseable → NIL (graceful failure)
+  (expect (not (vb::trip-date-key (make-trip :day "garbage words here"))))
 
-  (testing "find-week-sheets-in-range"
-      (let ((vb::*weeks* *sample-weeks*)
-            (year (local-time:timestamp-year (bn:today))))
-        ;; Fully inside one week
-        (ok (equal '("Apr 20-26")
+  ;; find-week-sheets-in-range
+  (let ((vb::*weeks* *sample-weeks*)
+        (year (local-time:timestamp-year (bn:today))))
+    ;; Fully inside one week
+    (expect (equal '("Apr 20-26")
                    (vb::find-week-sheets-in-range (+ (* year 10000) 421)
                                                   (+ (* year 10000) 424))))
-        ;; Exact boundary
-        (ok (equal '("Apr 20-26")
+    ;; Exact boundary
+    (expect (equal '("Apr 20-26")
                    (vb::find-week-sheets-in-range (+ (* year 10000) 420)
                                                   (+ (* year 10000) 426))))
-        ;; Spans two weeks
-        (let ((result (vb::find-week-sheets-in-range (+ (* year 10000) 419)
-                                                     (+ (* year 10000) 422))))
-          (ok (member "Apr 13-19 " result :test #'string=))
-          (ok (member "Apr 20-26" result :test #'string=)))
-        ;; Out of range → empty
-        (ok (equal '()
+    ;; Spans two weeks
+    (let ((result (vb::find-week-sheets-in-range (+ (* year 10000) 419)
+                                                 (+ (* year 10000) 422))))
+      (expect (member "Apr 13-19 " result :test #'string=))
+      (expect (member "Apr 20-26" result :test #'string=)))
+    ;; Out of range → empty
+    (expect (equal '()
                    (vb::find-week-sheets-in-range (+ (* year 10000) 1225)
-                                                  (+ (* year 10000) 1231))))))
+                                                  (+ (* year 10000) 1231)))))
 
-  (testing "format-short-date"
-    (ok (string= "Mon Apr 20" (vb::format-short-date "Monday April 20")))
-    (ok (string= "Thu Jan 1"  (vb::format-short-date "Thursday January 1")))
-    ;; Fallback on unparseable
-    (ok (string= "garbage" (vb::format-short-date "garbage"))))
+  ;; format-short-date
+  (expect (string= "Mon Apr 20" (vb::format-short-date "Monday April 20")))
+  (expect (string= "Thu Jan 1"  (vb::format-short-date "Thursday January 1")))
+  ;; Fallback on unparseable
+  (expect (string= "garbage" (vb::format-short-date "garbage")))
 
-  (testing "vehicle-priority"
-    (ok (= 0 (vb::vehicle-priority :dgh)))
-    (ok (= 1 (vb::vehicle-priority :lgh)))
-    (ok (= 2 (vb::vehicle-priority :chevy)))
-    (ok (= 3 (vb::vehicle-priority :personal)))
-    ;; unknown vehicle sinks to bottom
-    (ok (> (vb::vehicle-priority :bogus) 100)))
+  ;; vehicle-priority
+  (expect (= 0 (vb::vehicle-priority :dgh)))
+  (expect (= 1 (vb::vehicle-priority :lgh)))
+  (expect (= 2 (vb::vehicle-priority :chevy)))
+  (expect (= 3 (vb::vehicle-priority :personal)))
+  ;; unknown vehicle sinks to bottom
+  (expect (> (vb::vehicle-priority :bogus) 100))
 
-  (testing "departure-minutes"
-    (ok (= (+ (* 8 60) 35)   (vb::departure-minutes "8:35 am")))
-    (ok (= (+ (* 12 60) 35)  (vb::departure-minutes "12:35 pm")))
-    (ok (= (* 17 60)         (vb::departure-minutes "5:00 pm")))
-    (ok (= 0                 (vb::departure-minutes "")))
-    (ok (= 0                 (vb::departure-minutes nil)))
-    ;; garbage → 0 (sort-safe default)
-    (ok (= 0                 (vb::departure-minutes "not a time")))
-    ;; ordering property: am < pm regardless of lexical order
-    (ok (< (vb::departure-minutes "8:35 am")
-           (vb::departure-minutes "12:35 pm")))
-    (ok (< (vb::departure-minutes "12:35 pm")
-           (vb::departure-minutes "5:35 pm"))))
+  ;; departure-minutes
+  (expect (= (+ (* 8 60) 35)   (vb::departure-minutes "8:35 am")))
+  (expect (= (+ (* 12 60) 35)  (vb::departure-minutes "12:35 pm")))
+  (expect (= (* 17 60)         (vb::departure-minutes "5:00 pm")))
+  (expect (= 0                 (vb::departure-minutes "")))
+  (expect (= 0                 (vb::departure-minutes nil)))
+  ;; garbage → 0 (sort-safe default)
+  (expect (= 0                 (vb::departure-minutes "not a time")))
+  ;; ordering property: am < pm regardless of lexical order
+  (expect (< (vb::departure-minutes "8:35 am")
+             (vb::departure-minutes "12:35 pm")))
+  (expect (< (vb::departure-minutes "12:35 pm")
+             (vb::departure-minutes "5:35 pm")))
 
-  (testing "booked-trip-p"
-    (ok (vb::booked-trip-p (make-trip :destination "SHMS" :departure "")))
-    (ok (vb::booked-trip-p (make-trip :destination "" :departure "8 am")))
-    (ok (vb::booked-trip-p (make-trip :destination "SHMS" :departure "8 am")))
-    (ng (vb::booked-trip-p (make-trip :destination "" :departure "")))
-    (ng (vb::booked-trip-p (make-trip :destination nil :departure nil))))
+  ;; booked-trip-p
+  (expect (vb::booked-trip-p (make-trip :destination "SHMS" :departure "")))
+  (expect (vb::booked-trip-p (make-trip :destination "" :departure "8 am")))
+  (expect (vb::booked-trip-p (make-trip :destination "SHMS" :departure "8 am")))
+  (expect (not (vb::booked-trip-p (make-trip :destination "" :departure ""))))
+  (expect (not (vb::booked-trip-p (make-trip :destination nil :departure nil))))
 
-  (testing "view-schedule-default-today"
-      ;; With an empty sheet, view-schedule returns the "no trips" message.
-      ;; Pins a week range covering every day of the year so the default
-      ;; "today" always finds a sheet, whatever today's date is.
-      (let ((vb::*weeks* '("Jan 1-Dec 31"))
-            (sheet (make-test-sheet)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((out (view-schedule)))
-                                       (ok (search "No trips scheduled" out)))))))
+  ;; view-schedule-default-today
+  ;; With an empty sheet, view-schedule returns the "no trips" message.
+  ;; Pins a week range covering every day of the year so the default
+  ;; "today" always finds a sheet, whatever today's date is.
+  (let ((vb::*weeks* '("Jan 1-Dec 31"))
+        (sheet (make-test-sheet)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((out (view-schedule)))
+                                   (expect (search "No trips scheduled" out))))))
 
-  (testing "view-schedule-renders-trips"
-      (let* ((day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "SHMS")
-                                '(:dgh ("8:35 am" "10:30 am"))
-                                '(:dgh (("MM" "DM") ("MM" "DM")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let ((out (let ((vb::*weeks* *sample-weeks*))
-                                                  (view-schedule "April 22"))))
-                                       (ok (search "SHMS" out))
-                                       (ok (search "8:35 am" out))
-                                       (ok (search "DGH" out))
-                                       (ok (search "MM, DM" out))
-                                       ;; the phone list, not the table
-                                       (ok (uiop:string-prefix-p
+  ;; view-schedule-renders-trips
+  (let* ((day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "SHMS")
+                            '(:dgh ("8:35 am" "10:30 am"))
+                            '(:dgh (("MM" "DM") ("MM" "DM")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let ((out (let ((vb::*weeks* *sample-weeks*))
+                                              (view-schedule "April 22"))))
+                                   (expect (search "SHMS" out))
+                                   (expect (search "8:35 am" out))
+                                   (expect (search "DGH" out))
+                                   (expect (search "MM, DM" out))
+                                   ;; the phone list, not the table
+                                   (expect (uiop:string-prefix-p
                                             (format nil "*Wed Apr 22*~%• *8:35 am ") out))
-                                       (ng (search "Vehicle" out)))))))
+                                   (expect (not (search "Vehicle" out)))))))
 
-  (testing "view-schedule-no-sheet"
-      ;; Date out of any configured week → informative message, no fetch.
-      (let* ((year (local-time:timestamp-year (bn:today)))
-             (called nil)
-             (original (symbol-function 'vb::read-sheet)))
-        (unwind-protect
-             (progn
-               (setf (symbol-function 'vb::read-sheet)
-                     (lambda (sheet-name)
-                       (declare (ignore sheet-name))
-                       (setf called t)
-                       nil))
-               (let ((out (let ((vb::*weeks* *sample-weeks*))
-                            (view-schedule (format nil "December 25 ~D" year)))))
-                 (ok (search "No schedule sheets cover" out))
-                 (ng called)))
-          (setf (symbol-function 'vb::read-sheet) original))))
+  ;; view-schedule-no-sheet
+  ;; Date out of any configured week → informative message, no fetch.
+  (let* ((year (local-time:timestamp-year (bn:today)))
+         (called nil)
+         (original (symbol-function 'vb::read-sheet)))
+    (unwind-protect
+         (progn
+           (setf (symbol-function 'vb::read-sheet)
+                 (lambda (sheet-name)
+                   (declare (ignore sheet-name))
+                   (setf called t)
+                   nil))
+           (let ((out (let ((vb::*weeks* *sample-weeks*))
+                        (view-schedule (format nil "December 25 ~D" year)))))
+             (expect (search "No schedule sheets cover" out))
+             (expect (not called))))
+      (setf (symbol-function 'vb::read-sheet) original)))
 
-  (testing "view-schedule-sort-order"
-      ;; Two trips same day, different departure times and vehicles.
-      ;; Ensure 8:35 am (DGH) appears before 12:35 pm (LGH) even though
-      ;; "12:35 pm" < "8:35 am" under naive string sort.
-      (let* ((day-str (vb::format-booking-day (bn:parse-day "April 22")))
-             (block (make-block (format nil "~A           ~A" day-str day-str)
-                                '(:dgh "Morning" :lgh "Afternoon")
-                                '(:dgh ("8:35 am" "10:30 am")
-                                  :lgh ("12:35 pm" "2:30 pm"))
-                                '(:dgh (("MM") ("MM"))
-                                  :lgh (("DM") ("DM")))))
-             (sheet (make-test-sheet block)))
-        (call-with-mock-read-sheet sheet
-                                   (lambda ()
-                                     (let* ((out (let ((vb::*weeks* *sample-weeks*))
-                                                   (view-schedule "April 22")))
-                                            (morning-pos (search "Morning" out))
-                                            (afternoon-pos (search "Afternoon" out)))
-                                       (ok morning-pos)
-                                       (ok afternoon-pos)
-                                       (ok (< morning-pos afternoon-pos))))))))
+  ;; view-schedule-sort-order
+  ;; Two trips same day, different departure times and vehicles.
+  ;; Ensure 8:35 am (DGH) appears before 12:35 pm (LGH) even though
+  ;; "12:35 pm" < "8:35 am" under naive string sort.
+  (let* ((day-str (vb::format-booking-day (bn:parse-day "April 22")))
+         (block (make-block (format nil "~A           ~A" day-str day-str)
+                            '(:dgh "Morning" :lgh "Afternoon")
+                            '(:dgh ("8:35 am" "10:30 am")
+                              :lgh ("12:35 pm" "2:30 pm"))
+                            '(:dgh (("MM") ("MM"))
+                              :lgh (("DM") ("DM")))))
+         (sheet (make-test-sheet block)))
+    (call-with-mock-read-sheet sheet
+                               (lambda ()
+                                 (let* ((out (let ((vb::*weeks* *sample-weeks*))
+                                               (view-schedule "April 22")))
+                                        (morning-pos (search "Morning" out))
+                                        (afternoon-pos (search "Afternoon" out)))
+                                   (expect morning-pos)
+                                   (expect afternoon-pos)
+                                   (expect (< morning-pos afternoon-pos)))))))
 
-(deftest format-schedule-list
+(deftest format-schedule-list (:suite van-booking)
   (let* ((dash (string (code-char 8211)))
          (trips (list (make-trip :day "Monday April 20" :vehicle :dgh :destination "SHMS"
                                  :departure "8 am" :return-time "10 am"
@@ -1082,71 +1084,71 @@ of them made."
                                  :destination "" :departure nil :return-time "5 pm"
                                  :ret-passengers '("BW"))))
          (lines (cl-ppcre:split "\\n" (vb::format-schedule-list trips))))
-    (ok (equal (list "*Mon Apr 20*"
-                     (format nil "• *8 am ~a 10 am* · DGH · SHMS" dash)
-                     "      MM, DM"
-                     (format nil "• *1 pm ~a after reception (around 2:30 pm)* · LGH · Bank" dash)
-                     "      out: DM · back: DM, BW"
-                     ""
-                     "*Tue Apr 21*"
-                     "• *9 am* · CHEVY · Pool"
-                     "      out: CG · back: —"
-                     "• *no time* · PERSONAL · Airport"
-                     "• *back 5 pm* · DGH"
-                     "      out: — · back: BW")
-               lines))
+    (expect (equal (list "*Mon Apr 20*"
+                         (format nil "• *8 am ~a 10 am* · DGH · SHMS" dash)
+                         "      MM, DM"
+                         (format nil "• *1 pm ~a after reception (around 2:30 pm)* · LGH · Bank" dash)
+                         "      out: DM · back: DM, BW"
+                         ""
+                         "*Tue Apr 21*"
+                         "• *9 am* · CHEVY · Pool"
+                         "      out: CG · back: —"
+                         "• *no time* · PERSONAL · Airport"
+                         "• *back 5 pm* · DGH"
+                         "      out: — · back: BW")
+                   lines))
     ;; no line is wider than a phone shows without wrapping, the long note aside
     (dolist (line (remove-if (lambda (line) (search "reception" line)) lines))
-      (ok (<= (length line) 36)))))
+      (expect (<= (length line) 36)))))
 
-(deftest phrase-date-range-tests
+(deftest phrase-date-range-tests (:suite van-booking)
   ;; Pinned to Wednesday April 22 2026 so the sample sheets "Apr 20-26" and
   ;; "Apr 27-May 3" are the ones in play, whatever today is.
   (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 22 4 2026))
         (vb::*weeks* *sample-weeks*))
     ;; week phrases cover the sheet's Monday-to-Sunday week
     (multiple-value-bind (s e) (vb::phrase-date-range "this week")
-      (ok (= 20260420 (vb::date-key s)))
-      (ok (= 20260426 (vb::date-key e))))
+      (expect (= 20260420 (vb::date-key s)))
+      (expect (= 20260426 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "next week")
-      (ok (= 20260427 (vb::date-key s)))
-      (ok (= 20260503 (vb::date-key e))))
+      (expect (= 20260427 (vb::date-key s)))
+      (expect (= 20260503 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "last week")
-      (ok (= 20260413 (vb::date-key s)))
-      (ok (= 20260419 (vb::date-key e))))
+      (expect (= 20260413 (vb::date-key s)))
+      (expect (= 20260419 (vb::date-key e))))
     ;; filler around "week" is ignored: these all mean this Monday to Sunday
     (dolist (p '("the week" "the whole week" "whole week" "week" "all week"
                  "all of this week" "this whole week" "the entire week"
                  "all week long" "The Whole Week"))
       (multiple-value-bind (s e) (vb::phrase-date-range p)
-        (ok (equal 20260420 (and s (vb::date-key s))) (format nil "start of ~s" p))
-        (ok (equal 20260426 (and e (vb::date-key e))) (format nil "end of ~s" p))))
+        (expect (equal 20260420 (and s (vb::date-key s))) (format nil "start of ~s" p))
+        (expect (equal 20260426 (and e (vb::date-key e))) (format nil "end of ~s" p))))
     (dolist (p '("the whole of next week" "all of next week" "the coming week"
                  "the following week"))
       (multiple-value-bind (s e) (vb::phrase-date-range p)
-        (ok (equal 20260427 (and s (vb::date-key s))) (format nil "start of ~s" p))
-        (ok (equal 20260503 (and e (vb::date-key e))) (format nil "end of ~s" p))))
+        (expect (equal 20260427 (and s (vb::date-key s))) (format nil "start of ~s" p))
+        (expect (equal 20260503 (and e (vb::date-key e))) (format nil "end of ~s" p))))
     (multiple-value-bind (s e) (vb::phrase-date-range "the previous week")
-      (ok (= 20260413 (vb::date-key s)))
-      (ok (= 20260419 (vb::date-key e))))
+      (expect (= 20260413 (vb::date-key s)))
+      (expect (= 20260419 (vb::date-key e))))
     ;; "the rest of the week" starts today (a Wednesday) and still ends Sunday
     (multiple-value-bind (s e) (vb::phrase-date-range "the rest of the week")
-      (ok (= 20260422 (vb::date-key s)))
-      (ok (= 20260426 (vb::date-key e))))
+      (expect (= 20260422 (vb::date-key s)))
+      (expect (= 20260426 (vb::date-key e))))
     ;; a weekend is the Saturday and Sunday of the same Monday-to-Sunday week
     (multiple-value-bind (s e) (vb::phrase-date-range "the weekend")
-      (ok (= 20260425 (vb::date-key s)))
-      (ok (= 20260426 (vb::date-key e))))
+      (expect (= 20260425 (vb::date-key s)))
+      (expect (= 20260426 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "next weekend")
-      (ok (= 20260502 (vb::date-key s)))
-      (ok (= 20260503 (vb::date-key e))))
+      (expect (= 20260502 (vb::date-key s)))
+      (expect (= 20260503 (vb::date-key e))))
     ;; anything else is left to PARSE-DAY
-    (ng (vb::period-phrase-range "Wednesday"))
-    (ng (vb::period-phrase-range "weekly"))
-    (ng (vb::period-phrase-range "the week after next"))
-    (ng (vb::period-phrase-range "monthly"))
-    (ng (vb::period-phrase-range "the month after next"))
-    (ng (vb::period-phrase-range "May 5"))
+    (expect (not (vb::period-phrase-range "Wednesday")))
+    (expect (not (vb::period-phrase-range "weekly")))
+    (expect (not (vb::period-phrase-range "the week after next")))
+    (expect (not (vb::period-phrase-range "monthly")))
+    (expect (not (vb::period-phrase-range "the month after next")))
+    (expect (not (vb::period-phrase-range "May 5")))
     ;; a month covers its first to its last day; a month by name is this
     ;; year's unless the phrase gives one
     (loop for (p start end) in '(("this month" 20260401 20260430)
@@ -1163,127 +1165,127 @@ of them made."
                                  ("the rest of April" 20260422 20260430)
                                  ("the rest of May" 20260501 20260531))
           do (multiple-value-bind (s e) (vb::phrase-date-range p)
-               (ok (equal start (and s (vb::date-key s))) (format nil "start of ~s" p))
-               (ok (equal end (and e (vb::date-key e))) (format nil "end of ~s" p))
-               (ok (vb:date-range-phrase-p p) (format nil "readable ~s" p))))
+               (expect (equal start (and s (vb::date-key s))) (format nil "start of ~s" p))
+               (expect (equal end (and e (vb::date-key e))) (format nil "end of ~s" p))
+               (expect (vb:date-range-phrase-p p) (format nil "readable ~s" p))))
     ;; a single day is a one-day window
     (multiple-value-bind (s e) (vb::phrase-date-range "today")
-      (ok (= 20260422 (vb::date-key s)))
-      (ok (= 20260422 (vb::date-key e))))
+      (expect (= 20260422 (vb::date-key s)))
+      (expect (= 20260422 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "tomorrow")
-      (ok (= 20260423 (vb::date-key s)))
-      (ok (= 20260423 (vb::date-key e))))
+      (expect (= 20260423 (vb::date-key s)))
+      (expect (= 20260423 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "Apr 20")
-      (ok (= 20260420 (vb::date-key s)))
-      (ok (= 20260420 (vb::date-key e))))
+      (expect (= 20260420 (vb::date-key s)))
+      (expect (= 20260420 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "Saturday")
-      (ok (= 20260425 (vb::date-key s)))
-      (ok (= 20260425 (vb::date-key e))))
+      (expect (= 20260425 (vb::date-key s)))
+      (expect (= 20260425 (vb::date-key e))))
     ;; a day reads as it does in a booking (BOOKING-NLP:NORMALIZE-DAY-PHRASE):
     ;; "coming" and "upcoming" are filler, a weekday beside a month-day is
     ;; dropped rather than believed, a slash date means this year
     (dolist (p '("this coming Tuesday" "the coming Tuesday" "upcoming Tuesday"
                  "this upcoming Tues" "Tuesday April 28" "Tue, Apr 28th"))
       (multiple-value-bind (s e) (vb::phrase-date-range p)
-        (ok (equal 20260428 (and s (vb::date-key s))) (format nil "start of ~s" p))
-        (ok (equal 20260428 (and e (vb::date-key e))) (format nil "end of ~s" p)))
-      (ok (vb:date-range-phrase-p p) (format nil "readable ~s" p)))
+        (expect (equal 20260428 (and s (vb::date-key s))) (format nil "start of ~s" p))
+        (expect (equal 20260428 (and e (vb::date-key e))) (format nil "end of ~s" p)))
+      (expect (vb:date-range-phrase-p p) (format nil "readable ~s" p)))
     (multiple-value-bind (s e) (vb::phrase-date-range "4/24")
-      (ok (= 20260424 (vb::date-key s)))
-      (ok (= 20260424 (vb::date-key e))))
+      (expect (= 20260424 (vb::date-key s)))
+      (expect (= 20260424 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "the day after tomorrow")
-      (ok (= 20260424 (vb::date-key s)))
-      (ok (= 20260424 (vb::date-key e))))
+      (expect (= 20260424 (vb::date-key s)))
+      (expect (= 20260424 (vb::date-key e))))
     (multiple-value-bind (s e) (vb::phrase-date-range "in 3 days")
-      (ok (= 20260425 (vb::date-key s)))
-      (ok (= 20260425 (vb::date-key e))))
-    (ng (vb::phrase-date-range "gibberish nonsense"))
-    (ng (vb:date-range-phrase-p "gibberish nonsense"))
+      (expect (= 20260425 (vb::date-key s)))
+      (expect (= 20260425 (vb::date-key e))))
+    (expect (not (vb::phrase-date-range "gibberish nonsense")))
+    (expect (not (vb:date-range-phrase-p "gibberish nonsense")))
     ;; the /help example: both weeks' sheets are read and the window is labelled
     (let ((sheets-read '()))
       (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
                                                 (push sheet-name sheets-read)
                                                 (make-test-sheet))))
         (let ((out (view-schedule "this week and next week")))
-          (ok (search "No trips scheduled from Monday April 20 to Sunday May 3" out))
-          (ok (equal '("Apr 20-26" "Apr 27-May 3") (reverse sheets-read))))))
+          (expect (search "No trips scheduled from Monday April 20 to Sunday May 3" out))
+          (expect (equal '("Apr 20-26" "Apr 27-May 3") (reverse sheets-read))))))
     ;; a month reads every week sheet that overlaps it
     (let ((sheets-read '()))
       (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
                                                 (push sheet-name sheets-read)
                                                 (make-test-sheet))))
         (let ((out (view-schedule "this month")))
-          (ok (search "No trips scheduled from Wednesday April 1 to Thursday April 30" out))
-          (ok (equal '("Mar 30-Apr 5 (Holy wk)" "Apr 6-12" "Apr 13-19 " "Apr 20-26" "Apr 27-May 3")
-                     (reverse sheets-read))))))
+          (expect (search "No trips scheduled from Wednesday April 1 to Thursday April 30" out))
+          (expect (equal '("Mar 30-Apr 5 (Holy wk)" "Apr 6-12" "Apr 13-19 " "Apr 20-26" "Apr 27-May 3")
+                         (reverse sheets-read))))))
     ;; the phrases that once failed in Slack ("/view the whole week",
     ;; "/view the week") read as this week end to end
     (call-with-mock-read-sheet (make-test-sheet)
                                (lambda ()
                                  (dolist (p '("the whole week" "the week" "all week"))
-                                   (ok (search "from Monday April 20 to Sunday April 26"
-                                               (view-schedule p)) (format nil "view-schedule ~s" p)))
-                                 (ok (search "from Wednesday April 22 to Sunday April 26"
-                                             (view-schedule "the rest of the week")))
-                                 (ok (search "from Saturday April 25 to Sunday May 3"
-                                             (view-schedule "the weekend and next week")))))
+                                   (expect (search "from Monday April 20 to Sunday April 26"
+                                                   (view-schedule p)) (format nil "view-schedule ~s" p)))
+                                 (expect (search "from Wednesday April 22 to Sunday April 26"
+                                                 (view-schedule "the rest of the week")))
+                                 (expect (search "from Saturday April 25 to Sunday May 3"
+                                                 (view-schedule "the weekend and next week")))))
     ;; the compact shape the sheet's tabs use, which "/view sept 19-22" once
     ;; failed on: the month carries across the hyphen either way round
     (call-with-mock-read-sheet (make-test-sheet)
                                (lambda ()
                                  (dolist (p '("Apr 20-26" "Apr 20 - 26" "Apr 20-Apr 26"
                                               "20-26 Apr" "April 20-26"))
-                                   (ok (search "from Monday April 20 to Sunday April 26"
-                                               (view-schedule p)) (format nil "view-schedule ~s" p)))
-                                 (ok (search "from Monday March 30 to Sunday April 5"
-                                             (view-schedule "Mar 30-Apr 5")))))
+                                   (expect (search "from Monday April 20 to Sunday April 26"
+                                                   (view-schedule p)) (format nil "view-schedule ~s" p)))
+                                 (expect (search "from Monday March 30 to Sunday April 5"
+                                                 (view-schedule "Mar 30-Apr 5")))))
     ;; a reversed range still works, and an unreadable one names the whole phrase
     (call-with-mock-read-sheet (make-test-sheet)
                                (lambda ()
-                                 (ok (search "from Monday April 20 to Sunday April 26"
-                                             (view-schedule "Apr 26 to Apr 20")))))
+                                 (expect (search "from Monday April 20 to Sunday April 26"
+                                                 (view-schedule "Apr 26 to Apr 20")))))
     (let ((c (handler-case (progn (view-schedule "this week and nonsense") nil)
                (error (c) c))))
-      (ok c)
-      (ok (search "this week and nonsense" (princ-to-string c))))))
+      (expect c)
+      (expect (search "this week and nonsense" (princ-to-string c))))))
 
-(deftest trips-and-destinations
-  (testing "known-initials-from-both-legs"
-    (ok (equal '("MM" "DM" "CG")
-               (vb::known-initials
-                (list (make-trip :dep-passengers '("MM" "DM") :ret-passengers '("MM" "cg"))
-                      ;; a note in a passenger cell is not initials
-                      (make-trip :dep-passengers '("DM" "back late"))))))
-    (ok (equal '() (vb::known-initials '()))))
+(deftest trips-and-destinations (:suite van-booking)
+  ;; known-initials-from-both-legs
+  (expect (equal '("MM" "DM" "CG")
+                 (vb::known-initials
+                  (list (make-trip :dep-passengers '("MM" "DM") :ret-passengers '("MM" "cg"))
+                        ;; a note in a passenger cell is not initials
+                        (make-trip :dep-passengers '("DM" "back late"))))))
+  (expect (equal '() (vb::known-initials '())))
 
-  (testing "known-destinations-are-deduplicated"
-    (ok (equal '("SHMS" "Shrine")
-               (vb::known-destinations
-                (list (make-trip :destination "SHMS")
-                      (make-trip :destination "")
-                      (make-trip :destination "Shrine")
-                      (make-trip :destination "shms")
-                      (make-trip :destination nil)))))
-    (ok (equal '() (vb::known-destinations '()))))
+  ;; known-destinations-are-deduplicated
+  (expect (equal '("SHMS" "Shrine")
+                 (vb::known-destinations
+                  (list (make-trip :destination "SHMS")
+                        (make-trip :destination "")
+                        (make-trip :destination "Shrine")
+                        (make-trip :destination "shms")
+                        (make-trip :destination nil)))))
+  (expect (equal '() (vb::known-destinations '())))
 
-  (testing "fetch-all-trips-reads-every-week"
-    (let ((reads '())
-          (block (make-block "Monday April 20           Monday April 20"
-                             '(:dgh "SHMS") '(:dgh ("8 am" "10 am")) '(:dgh (("MM") ("MM"))))))
-      (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
-                                                (push sheet-name reads)
-                                                (make-test-sheet block))))
-        (let ((vb::*weeks* '("Apr 13-19 " "Apr 20-26")))
-          (let ((trips (vb::fetch-all-trips)))
-            (ok (equal '("Apr 13-19 " "Apr 20-26") (reverse reads)))
-            ;; 4 vehicles x 1 block x 2 weeks
-            (ok (= 8 (length trips)))
-            (ok (equal '("Apr 13-19 " "Apr 20-26")
-                       (remove-duplicates (mapcar #'trip-sheet-name trips) :test #'string= :from-end t)))))
-        (setf reads '())
-        (let ((trips (vb::fetch-all-trips :week "Apr 6-12")))
-          (ok (equal '("Apr 6-12") reads))
-          (ok (= 4 (length trips))))))))
+  ;; fetch-all-trips-reads-every-week
+  (let ((reads '())
+        (block (make-block "Monday April 20           Monday April 20"
+                           '(:dgh "SHMS") '(:dgh ("8 am" "10 am")) '(:dgh (("MM") ("MM"))))))
+    (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
+                                              (push sheet-name reads)
+                                              (make-test-sheet block))))
+      (let ((vb::*weeks* '("Apr 13-19 " "Apr 20-26")))
+        (let ((trips (vb::fetch-all-trips)))
+          (expect (equal '("Apr 13-19 " "Apr 20-26") (reverse reads)))
+          ;; 4 vehicles x 1 block x 2 weeks
+          (expect (= 8 (length trips)))
+          (expect (equal '("Apr 13-19 " "Apr 20-26")
+                         (remove-duplicates (mapcar #'trip-sheet-name trips) :test #'string= :from-end t)))))
+      (setf reads '())
+      (let ((trips (vb::fetch-all-trips :week "Apr 6-12")))
+        (expect (equal '("Apr 6-12") reads))
+        (expect (= 4 (length trips)))))))
 
 (defun sheet-with-shms ()
   "A one-block sheet for \"Thursday April 9\" with MM on the DGH SHMS trip."
@@ -1324,127 +1326,127 @@ writes needs one: the sheet being written is re-read immediately beforehand
                    (funcall thunk)))))
       (values out (nreverse writes) (nreverse reads)))))
 
-(deftest book-tests
+(deftest book-tests (:suite van-booking)
   ;; Fixtures (see SHEET-WITH-SHMS / EMPTY-SHEET): one block for
   ;; "Thursday April 9" starting at sheet row 3.  DGH occupies columns F (dep)
   ;; and G (ret); passengers start at row 7.
-  (testing "joins-existing-trip-without-times"
-    (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips))
-           :sheet (sheet-with-shms))
-        (ok (search "Added GG to DGH SHMS trip" out))
-        ;; MM already occupies row 7, so GG goes to row 8 in both columns
-        (ok (equal '(("F8:F8" (("GG")) "test-sheet")
-                     ("G8:G8" (("GG")) "test-sheet"))
-                   writes)))))
+  ;; joins-existing-trip-without-times
+  (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips))
+         :sheet (sheet-with-shms))
+      (expect (search "Added GG to DGH SHMS trip" out))
+      ;; MM already occupies row 7, so GG goes to row 8 in both columns
+      (expect (equal '(("F8:F8" (("GG")) "test-sheet")
+                       ("G8:G8" (("GG")) "test-sheet"))
+                     writes))))
 
-  (testing "trips-argument-skips-the-initial-read"
-    ;; :TRIPS skips FETCH-ALL-TRIPS, which would read every week sheet.  The
-    ;; one sheet being written is still read once, immediately before the
-    ;; write, so a snapshot taken minutes ago cannot decide where the
-    ;; passengers land (VB::REFRESH-TRIP).
-    (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes reads)
-          (call-recording-writes
-           (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips))
-           :sheet (sheet-with-shms))
-        (declare (ignore out))
-        (ok (equal '("test-sheet") reads))
-        (ok (equal '("F8:F8" "G8:G8") (mapcar #'first writes))))))
-
-  (testing "week-argument-reads-one-sheet"
+  ;; trips-argument-skips-the-initial-read
+  ;; :TRIPS skips FETCH-ALL-TRIPS, which would read every week sheet.  The
+  ;; one sheet being written is still read once, immediately before the
+  ;; write, so a snapshot taken minutes ago cannot decide where the
+  ;; passengers land (VB::REFRESH-TRIP).
+  (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
     (multiple-value-bind (out writes reads)
         (call-recording-writes
-         (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :week "Apr 6-12"))
+         (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips))
          :sheet (sheet-with-shms))
       (declare (ignore out))
-      ;; the named week sheet, then that same sheet again before writing
-      (ok (equal '("Apr 6-12" "Apr 6-12") reads))
-      (ok (equal '("F8:F8" "G8:G8") (mapcar #'first writes)))
-      (ok (equal '("Apr 6-12" "Apr 6-12") (mapcar #'third writes)))))
+      (expect (equal '("test-sheet") reads))
+      (expect (equal '("F8:F8" "G8:G8") (mapcar #'first writes)))))
 
-  (testing "creates-new-booking-with-times"
-    (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Dentist" '("BW" "CG")
-                      :dep-time "8:00 am" :ret-time "10:00 am" :trips trips))
-           :sheet (empty-sheet))
-        (ok (search "Created DGH booking" out))
-        (ok (equal '(("F4" (("Dentist")) "test-sheet")
-                     ("F6" (("8:00 am")) "test-sheet")
-                     ("G6" (("10:00 am")) "test-sheet")
-                     ("F7:F8" (("BW") ("CG")) "test-sheet")
-                     ("G7:G8" (("BW") ("CG")) "test-sheet"))
-                   writes)))))
+  ;; week-argument-reads-one-sheet
+  (multiple-value-bind (out writes reads)
+      (call-recording-writes
+       (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :week "Apr 6-12"))
+       :sheet (sheet-with-shms))
+    (declare (ignore out))
+    ;; the named week sheet, then that same sheet again before writing
+    (expect (equal '("Apr 6-12" "Apr 6-12") reads))
+    (expect (equal '("F8:F8" "G8:G8") (mapcar #'first writes)))
+    (expect (equal '("Apr 6-12" "Apr 6-12") (mapcar #'third writes))))
 
-  (testing "vehicle-override-uses-that-vehicles-columns"
-    (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Dentist" '("BW")
-                      :dep-time "8:00 am" :ret-time "10:00 am"
-                      :vehicle :chevy :trips trips))
-           :sheet (empty-sheet))
-        (ok (search "Created CHEVY booking" out))
-        (ok (equal '("C4" "C6" "D6" "C7:C7" "D7:D7") (mapcar #'first writes))))))
+  ;; creates-new-booking-with-times
+  (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Dentist" '("BW" "CG")
+                    :dep-time "8:00 am" :ret-time "10:00 am" :trips trips))
+         :sheet (empty-sheet))
+      (expect (search "Created DGH booking" out))
+      (expect (equal '(("F4" (("Dentist")) "test-sheet")
+                       ("F6" (("8:00 am")) "test-sheet")
+                       ("G6" (("10:00 am")) "test-sheet")
+                       ("F7:F8" (("BW") ("CG")) "test-sheet")
+                       ("G7:G8" (("BW") ("CG")) "test-sheet"))
+                     writes))))
 
-  (testing "missing-both-times-signals-booking-incomplete"
-    (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
-           (c (handler-case
-                  (progn (vb:book "Thursday April 9" "Dentist" '("BW") :trips trips) nil)
-                (bn:booking-incomplete (c) c))))
-      (ok c)
-      (ok (equal '(:dep-time :ret-time) (bn:booking-incomplete-missing c)))
-      (ok (string= "Dentist" (getf (bn:booking-incomplete-understood c) :destination)))
-      (ok (string= "Thursday April 9" (getf (bn:booking-incomplete-understood c) :day)))
-      (ok (equal '("BW") (getf (bn:booking-incomplete-understood c) :passengers)))
-      (ok (search "No existing trip to Dentist on Thursday April 9"
-                  (bn:booking-incomplete-preamble c)))
-      (ok (search "Please re-send" (princ-to-string c)))))
+  ;; vehicle-override-uses-that-vehicles-columns
+  (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Dentist" '("BW")
+                    :dep-time "8:00 am" :ret-time "10:00 am"
+                    :vehicle :chevy :trips trips))
+         :sheet (empty-sheet))
+      (expect (search "Created CHEVY booking" out))
+      (expect (equal '("C4" "C6" "D6" "C7:C7" "D7:D7") (mapcar #'first writes)))))
 
-  (testing "missing-one-time-names-only-that-one"
-    (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
-           (c (handler-case
-                  (progn (vb:book "Thursday April 9" "Dentist" '("BW")
-                                  :dep-time "8:00 am" :vehicle :lgh :trips trips)
-                         nil)
-                (bn:booking-incomplete (c) c))))
-      (ok (equal '(:ret-time) (bn:booking-incomplete-missing c)))
-      (ok (string= "8:00 am" (getf (bn:booking-incomplete-understood c) :dep-time)))
-      (ok (eq :lgh (getf (bn:booking-incomplete-understood c) :vehicle)))))
+  ;; missing-both-times-signals-booking-incomplete
+  (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
+         (c (handler-case
+                (progn (vb:book "Thursday April 9" "Dentist" '("BW") :trips trips) nil)
+              (bn:booking-incomplete (c) c))))
+    (expect c)
+    (expect (equal '(:dep-time :ret-time) (bn:booking-incomplete-missing c)))
+    (expect (string= "Dentist" (getf (bn:booking-incomplete-understood c) :destination)))
+    (expect (string= "Thursday April 9" (getf (bn:booking-incomplete-understood c) :day)))
+    (expect (equal '("BW") (getf (bn:booking-incomplete-understood c) :passengers)))
+    (expect (search "No existing trip to Dentist on Thursday April 9"
+                    (bn:booking-incomplete-preamble c)))
+    (expect (search "Please re-send" (princ-to-string c))))
 
-  (testing "no-empty-slot-reports-and-returns-nil"
-    ;; Every van is booked for the day, and the request is for a window none
-    ;; of them overlaps: the day is simply out of blocks, which is a
-    ;; different answer from a van being on the road (see CONFLICT-TESTS).
-    (let* ((sheet (full-day-sheet))
-           (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "10:00 am" :ret-time "11:00 am" :trips trips))))
-        (ok (search "No available vehicle slots" out))
-        (ok (equal '() writes)))))
+  ;; missing-one-time-names-only-that-one
+  (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
+         (c (handler-case
+                (progn (vb:book "Thursday April 9" "Dentist" '("BW")
+                                :dep-time "8:00 am" :vehicle :lgh :trips trips)
+                       nil)
+              (bn:booking-incomplete (c) c))))
+    (expect (equal '(:ret-time) (bn:booking-incomplete-missing c)))
+    (expect (string= "8:00 am" (getf (bn:booking-incomplete-understood c) :dep-time)))
+    (expect (eq :lgh (getf (bn:booking-incomplete-understood c) :vehicle))))
 
-  (testing "overlapping-a-full-day-names-the-vans-that-are-out"
-    (let* ((sheet (full-day-sheet))
-           (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "8:00 am" :ret-time "10:00 am" :trips trips))))
-        (ok (search "No vehicle is free" out))
-        (ng (search "No available vehicle slots" out))
-        (ok (equal '() writes))))))
+  ;; no-empty-slot-reports-and-returns-nil
+  ;; Every van is booked for the day, and the request is for a window none
+  ;; of them overlaps: the day is simply out of blocks, which is a
+  ;; different answer from a van being on the road (see CONFLICT-TESTS).
+  (let* ((sheet (full-day-sheet))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "10:00 am" :ret-time "11:00 am" :trips trips)))))
+      (expect (search "No available vehicle slots" out))
+      (expect (equal '() writes))))
 
-(deftest day-without-a-sheet-reports-it
+  ;; overlapping-a-full-day-names-the-vans-that-are-out
+  (let* ((sheet (full-day-sheet))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "8:00 am" :ret-time "10:00 am" :trips trips)))))
+      (expect (search "No vehicle is free" out))
+      (expect (not (search "No available vehicle slots" out)))
+      (expect (equal '() writes)))))
+
+(deftest day-without-a-sheet-reports-it (:suite van-booking)
   ;; Only "Thursday April 9" is on the sheet, so a booking for another day
   ;; names the missing sheet instead of claiming every vehicle is taken (with
   ;; times) or asking for times (without them).
@@ -1452,12 +1454,12 @@ writes needs one: the sheet being written is re-read immediately beforehand
     (multiple-value-bind (out writes)
         (call-recording-writes
          (lambda ()
-           (ng (vb:book "Tuesday October 20" "Dentist" '("BW")
-                        :dep-time "8:00 am" :ret-time "10:00 am" :trips trips))
-           (ng (vb:book "Tuesday October 20" "Dentist" '("BW") :trips trips))))
-      (ok (search "No schedule sheet covers Tuesday October 20" out))
-      (ng (search "No available vehicle slots" out))
-      (ok (equal '() writes)))))
+           (expect (not (vb:book "Tuesday October 20" "Dentist" '("BW")
+                                 :dep-time "8:00 am" :ret-time "10:00 am" :trips trips)))
+           (expect (not (vb:book "Tuesday October 20" "Dentist" '("BW") :trips trips)))))
+      (expect (search "No schedule sheet covers Tuesday October 20" out))
+      (expect (not (search "No available vehicle slots" out)))
+      (expect (equal '() writes)))))
 
 (defun block-spacer ()
   "One blank row between two blocks of a fixture sheet.  PARSE-SCHEDULE takes
@@ -1490,178 +1492,178 @@ rows too high."
    (block-spacer) (block-spacer) (block-spacer)
    (make-block "" '() '() '())))
 
-(deftest conflict-tests
+(deftest conflict-tests (:suite van-booking)
   ;; Nothing is written over a conflict: a van already out at that time, a
   ;; passenger already on an overlapping trip, or a slot booked by somebody
   ;; else since the schedule was read.  TWO-BLOCK-DAY supplies the day with a
   ;; second, blank block, which is the only way the sheet holds the same van
   ;; twice in one day.
 
-  (testing "named-vehicle-out-at-that-time-is-refused"
-    (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "9:00 am" :ret-time "10:00 am"
-                          :vehicle :dgh :trips trips)))
-           :sheet (two-block-day))
-        (ok (search "No vehicle is free" out))
-        (ok (search "SHMS" out))
-        (ok (equal '() writes)))))
+  ;; named-vehicle-out-at-that-time-is-refused
+  (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "9:00 am" :ret-time "10:00 am"
+                                 :vehicle :dgh :trips trips))))
+         :sheet (two-block-day))
+      (expect (search "No vehicle is free" out))
+      (expect (search "SHMS" out))
+      (expect (equal '() writes))))
 
-  (testing "auto-selection-passes-over-a-van-that-is-out"
-    ;; The DGH's second-block slot is blank, but the DGH is on the road from
-    ;; 8 to 11, so the LGH takes the trip.
-    (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Dentist" '("BW")
-                      :dep-time "9:00 am" :ret-time "10:00 am" :trips trips))
-           :sheet (two-block-day))
-        (ok (search "Created LGH booking" out))
-        (ok (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes))))))
+  ;; auto-selection-passes-over-a-van-that-is-out
+  ;; The DGH's second-block slot is blank, but the DGH is on the road from
+  ;; 8 to 11, so the LGH takes the trip.
+  (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Dentist" '("BW")
+                    :dep-time "9:00 am" :ret-time "10:00 am" :trips trips))
+         :sheet (two-block-day))
+      (expect (search "Created LGH booking" out))
+      (expect (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes)))))
 
-  (testing "the-same-van-again-once-it-is-back"
-    ;; Windows are half-open: the DGH is due back at 11:00 and may go out
-    ;; again at 11:00, into the day's second block (start row 18).
-    (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Dentist" '("BW")
-                      :dep-time "11:00 am" :ret-time "1:00 pm"
-                      :vehicle :dgh :trips trips))
-           :sheet (two-block-day))
-        (ok (search "Created DGH booking" out))
-        (ok (equal '("F19" "F21" "G21" "F22:F22" "G22:G22") (mapcar #'first writes))))))
+  ;; the-same-van-again-once-it-is-back
+  ;; Windows are half-open: the DGH is due back at 11:00 and may go out
+  ;; again at 11:00, into the day's second block (start row 18).
+  (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Dentist" '("BW")
+                    :dep-time "11:00 am" :ret-time "1:00 pm"
+                    :vehicle :dgh :trips trips))
+         :sheet (two-block-day))
+      (expect (search "Created DGH booking" out))
+      (expect (equal '("F19" "F21" "G21" "F22:F22" "G22:G22") (mapcar #'first writes)))))
 
-  (testing "a-block-moved-down-is-written-where-it-is"
-    ;; The incident this guards against: two rows had been inserted under
-    ;; Sunday's first block on the "Oct 5-11" tab, and a booking for the
-    ;; second block, placed by counting blocks, went two rows too high --
-    ;; the times into the destination row and the passengers over the
-    ;; "Dep./Ret." labels.  The rows written follow the block's header, here
-    ;; on row 20: destination 21, times 23, passengers from 24.
-    (let ((trips (vb::parse-schedule (shifted-two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Detroit Airport" '("BW" "JC")
-                      :dep-time "8:00 pm" :ret-time "9:00 pm"
-                      :vehicle :dgh :trips trips))
-           :sheet (shifted-two-block-day))
-        (ok (search "Created DGH booking" out))
-        (ok (equal '(("F21" (("Detroit Airport")) "test-sheet")
-                     ("F23" (("8:00 pm")) "test-sheet")
-                     ("G23" (("9:00 pm")) "test-sheet")
-                     ("F24:F25" (("BW") ("JC")) "test-sheet")
-                     ("G24:G25" (("BW") ("JC")) "test-sheet"))
-                   writes)))))
+  ;; a-block-moved-down-is-written-where-it-is
+  ;; The incident this guards against: two rows had been inserted under
+  ;; Sunday's first block on the "Oct 5-11" tab, and a booking for the
+  ;; second block, placed by counting blocks, went two rows too high --
+  ;; the times into the destination row and the passengers over the
+  ;; "Dep./Ret." labels.  The rows written follow the block's header, here
+  ;; on row 20: destination 21, times 23, passengers from 24.
+  (let ((trips (vb::parse-schedule (shifted-two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Detroit Airport" '("BW" "JC")
+                    :dep-time "8:00 pm" :ret-time "9:00 pm"
+                    :vehicle :dgh :trips trips))
+         :sheet (shifted-two-block-day))
+      (expect (search "Created DGH booking" out))
+      (expect (equal '(("F21" (("Detroit Airport")) "test-sheet")
+                       ("F23" (("8:00 pm")) "test-sheet")
+                       ("G23" (("9:00 pm")) "test-sheet")
+                       ("F24:F25" (("BW") ("JC")) "test-sheet")
+                       ("G24:G25" (("BW") ("JC")) "test-sheet"))
+                     writes))))
 
-  (testing "a-block-moved-since-the-snapshot-is-not-written"
-    ;; The snapshot has the second block on row 18; two rows inserted since
-    ;; have put it on row 20.  The read before the write no longer finds a
-    ;; block on row 18, so nothing is written by the stale row number.
-    (let ((stale (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "11:00 am" :ret-time "1:00 pm"
-                          :vehicle :dgh :trips stale)))
-           :sheet (shifted-two-block-day))
-        (ok (search "is no longer on the test-sheet sheet" out))
-        (ok (equal '() writes)))))
+  ;; a-block-moved-since-the-snapshot-is-not-written
+  ;; The snapshot has the second block on row 18; two rows inserted since
+  ;; have put it on row 20.  The read before the write no longer finds a
+  ;; block on row 18, so nothing is written by the stale row number.
+  (let ((stale (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "11:00 am" :ret-time "1:00 pm"
+                                 :vehicle :dgh :trips stale))))
+         :sheet (shifted-two-block-day))
+      (expect (search "is no longer on the test-sheet sheet" out))
+      (expect (equal '() writes))))
 
-  (testing "passenger-already-out-is-refused"
-    ;; MM is on the DGH SHMS trip 8-11, so a second trip for MM at 9-10 in
-    ;; another van is refused -- and BW, who is free, is not booked either.
-    (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("MM" "BW")
-                          :dep-time "9:00 am" :ret-time "10:00 am"
-                          :vehicle :lgh :trips trips)))
-           :sheet (two-block-day))
-        (ok (search "MM is already booked" out))
-        (ok (search "nothing was booked" out))
-        (ok (equal '() writes)))))
+  ;; passenger-already-out-is-refused
+  ;; MM is on the DGH SHMS trip 8-11, so a second trip for MM at 9-10 in
+  ;; another van is refused -- and BW, who is free, is not booked either.
+  (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("MM" "BW")
+                                 :dep-time "9:00 am" :ret-time "10:00 am"
+                                 :vehicle :lgh :trips trips))))
+         :sheet (two-block-day))
+      (expect (search "MM is already booked" out))
+      (expect (search "nothing was booked" out))
+      (expect (equal '() writes))))
 
-  (testing "passenger-free-once-their-trip-is-back"
-    (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (vb:book "Thursday April 9" "Dentist" '("MM")
-                      :dep-time "11:00 am" :ret-time "1:00 pm"
-                      :vehicle :lgh :trips trips))
-           :sheet (two-block-day))
-        (ok (search "Created LGH booking" out))
-        (ok (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes))))))
+  ;; passenger-free-once-their-trip-is-back
+  (let ((trips (vb::parse-schedule (two-block-day) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (vb:book "Thursday April 9" "Dentist" '("MM")
+                    :dep-time "11:00 am" :ret-time "1:00 pm"
+                    :vehicle :lgh :trips trips))
+         :sheet (two-block-day))
+      (expect (search "Created LGH booking" out))
+      (expect (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes)))))
 
-  (testing "a-slot-taken-since-the-snapshot-is-not-overwritten"
-    ;; The snapshot says every van is free; the sheet now has the DGH booked.
-    ;; The read before the write catches it and nothing is written.
-    (let ((stale (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes reads)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "9:00 am" :ret-time "10:00 am"
-                          :vehicle :dgh :trips stale)))
-           :sheet (sheet-with-shms))
-        (ok (search "while this request was being handled" out))
-        (ok (equal '("test-sheet") reads))
-        (ok (equal '() writes)))))
+  ;; a-slot-taken-since-the-snapshot-is-not-overwritten
+  ;; The snapshot says every van is free; the sheet now has the DGH booked.
+  ;; The read before the write catches it and nothing is written.
+  (let ((stale (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes reads)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "9:00 am" :ret-time "10:00 am"
+                                 :vehicle :dgh :trips stale))))
+         :sheet (sheet-with-shms))
+      (expect (search "while this request was being handled" out))
+      (expect (equal '("test-sheet") reads))
+      (expect (equal '() writes))))
 
-  (testing "a-passenger-added-since-the-snapshot-shifts-the-write"
-    ;; The snapshot has MM alone on the SHMS trip, so a write decided from it
-    ;; would put GG in row 8, over DM.  The re-read puts GG in row 9.
-    (let ((stale (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet"))
-          (now (make-test-sheet
-                (make-block "Thursday April 9           Thursday April 9"
-                            '(:dgh "SHMS") '(:dgh ("8:35 am" "10:30 am"))
-                            '(:dgh (("MM" "DM") ("MM" "DM")))))))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips stale))
-           :sheet now)
-        (ok (search "Added GG" out))
-        (ok (equal '("F9:F9" "G9:G9") (mapcar #'first writes))))))
+  ;; a-passenger-added-since-the-snapshot-shifts-the-write
+  ;; The snapshot has MM alone on the SHMS trip, so a write decided from it
+  ;; would put GG in row 8, over DM.  The re-read puts GG in row 9.
+  (let ((stale (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet"))
+        (now (make-test-sheet
+              (make-block "Thursday April 9           Thursday April 9"
+                          '(:dgh "SHMS") '(:dgh ("8:35 am" "10:30 am"))
+                          '(:dgh (("MM" "DM") ("MM" "DM")))))))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda () (vb:book "Thursday April 9" "SHMS" '("GG") :trips stale))
+         :sheet now)
+      (expect (search "Added GG" out))
+      (expect (equal '("F9:F9" "G9:G9") (mapcar #'first writes)))))
 
-  (testing "joining-refuses-someone-already-out-elsewhere"
-    ;; GG is on the LGH pool run 9-10, which overlaps the SHMS trip
-    ;; 8:35-10:30, so GG is not added to it.
-    (let* ((sheet (make-test-sheet
-                   (make-block "Thursday April 9           Thursday April 9"
-                               '(:dgh "SHMS" :lgh "Pool")
-                               '(:dgh ("8:35 am" "10:30 am") :lgh ("9:00 am" "10:00 am"))
-                               '(:dgh (("MM") ("MM")) :lgh (("GG") ("GG"))))))
-           (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda () (ng (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips)))
-           :sheet sheet)
-        (ok (search "GG is already booked" out))
-        (ok (equal '() writes)))))
+  ;; joining-refuses-someone-already-out-elsewhere
+  ;; GG is on the LGH pool run 9-10, which overlaps the SHMS trip
+  ;; 8:35-10:30, so GG is not added to it.
+  (let* ((sheet (make-test-sheet
+                 (make-block "Thursday April 9           Thursday April 9"
+                             '(:dgh "SHMS" :lgh "Pool")
+                             '(:dgh ("8:35 am" "10:30 am") :lgh ("9:00 am" "10:00 am"))
+                             '(:dgh (("MM") ("MM")) :lgh (("GG") ("GG"))))))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda () (expect (not (vb:book "Thursday April 9" "SHMS" '("GG") :trips trips))))
+         :sheet sheet)
+      (expect (search "GG is already booked" out))
+      (expect (equal '() writes))))
 
-  (testing "an-unreadable-time-blocks-rather-than-guesses"
-    ;; A booked trip whose own times cannot be read cannot be shown to be out
-    ;; of the way, so the van it holds is not handed out again that day.
-    (let* ((sheet (two-block-day :times '(:dgh ("" ""))))
-           (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:book "Thursday April 9" "Dentist" '("BW")
-                          :dep-time "9:00 am" :ret-time "10:00 am"
-                          :vehicle :dgh :trips trips)))
-           :sheet sheet)
-        (ok (search "No vehicle is free" out))
-        (ok (equal '() writes))))))
+  ;; an-unreadable-time-blocks-rather-than-guesses
+  ;; A booked trip whose own times cannot be read cannot be shown to be out
+  ;; of the way, so the van it holds is not handed out again that day.
+  (let* ((sheet (two-block-day :times '(:dgh ("" ""))))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:book "Thursday April 9" "Dentist" '("BW")
+                                 :dep-time "9:00 am" :ret-time "10:00 am"
+                                 :vehicle :dgh :trips trips))))
+         :sheet sheet)
+      (expect (search "No vehicle is free" out))
+      (expect (equal '() writes)))))
 
 (defun fixture-header ()
   "Sheet header text for April 9 of the current year, whatever weekday that is."
@@ -1689,369 +1691,369 @@ BOOKING-INCOMPLETE signalled, if any."
                       (bn:booking-incomplete (c) (setf condition c)))))))
     (values (nreverse writes) out reads condition)))
 
-(deftest book-natural-tests
+(deftest book-natural-tests (:suite van-booking)
   ;; End-to-end through the parser and BOOK with the sheet mocked (see
   ;; RUN-BOOK-NATURAL).  The fixture day is "April 9" of the current year so
   ;; the parsed day string matches the sheet header whatever the weekday.
-  (testing "creates-a-new-booking"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "Can BW and CG take the van to the dentist on April 9 from 8 am to 10 am?"
-                          (make-test-sheet (make-block (fixture-header) '() '() '())))
-      (ng condition)
-      ;; the week sheet, then that same sheet again to verify before writing
-      (ok (= 2 reads))
-      (ok (search "Created DGH booking" out))
-      (ok (equal '(("F4" (("dentist")) "Apr 6-12")
-                   ("F6" (("8:00 am")) "Apr 6-12")
-                   ("G6" (("10:00 am")) "Apr 6-12")
-                   ("F7:F8" (("BW") ("CG")) "Apr 6-12")
-                   ("G7:G8" (("BW") ("CG")) "Apr 6-12"))
-                 writes))))
+  ;; creates-a-new-booking
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "Can BW and CG take the van to the dentist on April 9 from 8 am to 10 am?"
+                        (make-test-sheet (make-block (fixture-header) '() '() '())))
+    (expect (not condition))
+    ;; the week sheet, then that same sheet again to verify before writing
+    (expect (= 2 reads))
+    (expect (search "Created DGH booking" out))
+    (expect (equal '(("F4" (("dentist")) "Apr 6-12")
+                     ("F6" (("8:00 am")) "Apr 6-12")
+                     ("G6" (("10:00 am")) "Apr 6-12")
+                     ("F7:F8" (("BW") ("CG")) "Apr 6-12")
+                     ("G7:G8" (("BW") ("CG")) "Apr 6-12"))
+                   writes)))
 
-  (testing "honours-vehicle-preference"
-    (multiple-value-bind (writes out)
-        (run-book-natural "take the LGH to the dentist on April 9 for BW, 8 am to 10 am"
-                          (make-test-sheet (make-block (fixture-header) '() '() '())))
-      (ok (search "Created LGH booking" out))
-      (ok (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes)))))
+  ;; honours-vehicle-preference
+  (multiple-value-bind (writes out)
+      (run-book-natural "take the LGH to the dentist on April 9 for BW, 8 am to 10 am"
+                        (make-test-sheet (make-block (fixture-header) '() '() '())))
+    (expect (search "Created LGH booking" out))
+    (expect (equal '("I4" "I6" "J6" "I7:I7" "J7:J7") (mapcar #'first writes))))
 
-  (testing "joins-an-existing-trip-without-times"
-    (multiple-value-bind (writes out)
-        (run-book-natural "Please add GG to the SHMS trip on April 9"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("MM") ("MM"))))))
-      (ok (search "Added GG to DGH SHMS trip" out))
-      (ok (equal '(("F8:F8" (("GG")) "Apr 6-12")
-                   ("G8:G8" (("GG")) "Apr 6-12"))
-                 writes))))
+  ;; joins-an-existing-trip-without-times
+  (multiple-value-bind (writes out)
+      (run-book-natural "Please add GG to the SHMS trip on April 9"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("MM") ("MM"))))))
+    (expect (search "Added GG to DGH SHMS trip" out))
+    (expect (equal '(("F8:F8" (("GG")) "Apr 6-12")
+                     ("G8:G8" (("GG")) "Apr 6-12"))
+                   writes)))
 
-  (testing "uses-the-sheets-destination-spelling"
-    ;; "saint marys church" in the message resolves to the sheet's
-    ;; "Saint Mary's Church" and joins that trip instead of creating one.
-    (multiple-value-bind (writes out)
-        (run-book-natural "MM to saint marys church on April 9"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:lgh "Saint Mary's Church")
-                                       '(:lgh ("5:00 pm" "8:00 pm"))
-                                       '(:lgh (("MK") ("MK"))))))
-      (ok (search "Added MM to LGH Saint Mary's Church trip" out))
-      (ok (equal '("I8:I8" "J8:J8") (mapcar #'first writes)))))
+  ;; uses-the-sheets-destination-spelling
+  ;; "saint marys church" in the message resolves to the sheet's
+  ;; "Saint Mary's Church" and joins that trip instead of creating one.
+  (multiple-value-bind (writes out)
+      (run-book-natural "MM to saint marys church on April 9"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:lgh "Saint Mary's Church")
+                                     '(:lgh ("5:00 pm" "8:00 pm"))
+                                     '(:lgh (("MK") ("MK"))))))
+    (expect (search "Added MM to LGH Saint Mary's Church trip" out))
+    (expect (equal '("I8:I8" "J8:J8") (mapcar #'first writes))))
 
-  (testing "skips-passengers-already-on-the-trip"
-    (multiple-value-bind (writes out)
-        (run-book-natural "add MM and GG to the SHMS trip on April 9"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("MM") ("MM"))))))
-      (ok (search "Skipped (already booked): MM" out))
-      (ok (equal '(("F8:F8" (("GG")) "Apr 6-12")
-                   ("G8:G8" (("GG")) "Apr 6-12"))
-                 writes))))
+  ;; skips-passengers-already-on-the-trip
+  (multiple-value-bind (writes out)
+      (run-book-natural "add MM and GG to the SHMS trip on April 9"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("MM") ("MM"))))))
+    (expect (search "Skipped (already booked): MM" out))
+    (expect (equal '(("F8:F8" (("GG")) "Apr 6-12")
+                     ("G8:G8" (("GG")) "Apr 6-12"))
+                   writes)))
 
-  (testing "missing-day-is-reported-before-any-sheet-read"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "for the pool for MM 8 am to 10 am" (make-test-sheet))
-      (declare (ignore out))
-      (ok condition)
-      (ok (= 0 reads))
-      (ok (equal '() writes))
-      (ok (equal '(:day) (bn:booking-incomplete-missing condition)))
-      (ok (string= "pool" (getf (bn:booking-incomplete-understood condition) :destination)))
-      (ok (string= "for the pool for MM 8 am to 10 am" (bn:booking-incomplete-text condition)))))
+  ;; missing-day-is-reported-before-any-sheet-read
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "for the pool for MM 8 am to 10 am" (make-test-sheet))
+    (declare (ignore out))
+    (expect condition)
+    (expect (= 0 reads))
+    (expect (equal '() writes))
+    (expect (equal '(:day) (bn:booking-incomplete-missing condition)))
+    (expect (string= "pool" (getf (bn:booking-incomplete-understood condition) :destination)))
+    (expect (string= "for the pool for MM 8 am to 10 am" (bn:booking-incomplete-text condition))))
 
-  (testing "missing-destination-and-passengers"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "tomorrow at 8 am" (make-test-sheet))
-      (declare (ignore writes out))
-      (ok (= 0 reads))
-      (ok (equal '(:destination :passengers) (bn:booking-incomplete-missing condition)))))
+  ;; missing-destination-and-passengers
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "tomorrow at 8 am" (make-test-sheet))
+    (declare (ignore writes out))
+    (expect (= 0 reads))
+    (expect (equal '(:destination :passengers) (bn:booking-incomplete-missing condition))))
 
-  (testing "lowercase-initials-on-the-sheet"
-    ;; BW and GG are on the sheet already (the SHMS trip), so "bw and gg" in
-    ;; lowercase names them; the times do not overlap, so the LGH takes them.
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "bw and gg to the pool on April 9 from 2 pm to 4 pm"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("BW" "GG") ("BW" "GG"))))))
-      (ng condition)
-      (ok (search "Created LGH booking" out))
-      (ok (= 2 reads))
-      (ok (member '("I7:I8" (("BW") ("GG")) "Apr 6-12") writes :test #'equal))))
+  ;; lowercase-initials-on-the-sheet
+  ;; BW and GG are on the sheet already (the SHMS trip), so "bw and gg" in
+  ;; lowercase names them; the times do not overlap, so the LGH takes them.
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "bw and gg to the pool on April 9 from 2 pm to 4 pm"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("BW" "GG") ("BW" "GG"))))))
+    (expect (not condition))
+    (expect (search "Created LGH booking" out))
+    (expect (= 2 reads))
+    (expect (member '("I7:I8" (("BW") ("GG")) "Apr 6-12") writes :test #'equal)))
 
-  (testing "lowercase-initials-registered-with-the-bot"
-    ;; nobody but MM is on the sheet; BW is known from /iam
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "add bw to the SHMS trip on April 9"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("MM") ("MM")))))
-                          :registered-initials '("BW"))
-      (declare (ignore reads))
-      (ng condition)
-      (ok (search "Added BW to DGH SHMS trip" out))
-      (ok (equal '(("F8:F8" (("BW")) "Apr 6-12")
-                   ("G8:G8" (("BW")) "Apr 6-12"))
-                 writes))))
+  ;; lowercase-initials-registered-with-the-bot
+  ;; nobody but MM is on the sheet; BW is known from /iam
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "add bw to the SHMS trip on April 9"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("MM") ("MM")))))
+                        :registered-initials '("BW"))
+    (declare (ignore reads))
+    (expect (not condition))
+    (expect (search "Added BW to DGH SHMS trip" out))
+    (expect (equal '(("F8:F8" (("BW")) "Apr 6-12")
+                     ("G8:G8" (("BW")) "Apr 6-12"))
+                   writes)))
 
-  (testing "lowercase-initials-in-the-report"
-    ;; the day is missing, but "bw" is on the sheet: the sheet is read once
-    ;; so the report does not ask for passengers it was given
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "bw to the pool at 2 pm to 4 pm"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("BW") ("BW"))))))
-      (declare (ignore out))
-      (ok (= 1 reads))
-      (ok (equal '() writes))
-      (ok (equal '(:day) (bn:booking-incomplete-missing condition)))
-      (ok (equal '("BW") (getf (bn:booking-incomplete-understood condition) :passengers)))))
+  ;; lowercase-initials-in-the-report
+  ;; the day is missing, but "bw" is on the sheet: the sheet is read once
+  ;; so the report does not ask for passengers it was given
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "bw to the pool at 2 pm to 4 pm"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("BW") ("BW"))))))
+    (declare (ignore out))
+    (expect (= 1 reads))
+    (expect (equal '() writes))
+    (expect (equal '(:day) (bn:booking-incomplete-missing condition)))
+    (expect (equal '("BW") (getf (bn:booking-incomplete-understood condition) :passengers))))
 
-  (testing "unknown-lowercase-initials-are-missing-passengers"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "zz to the pool on April 9 at 2 pm to 4 pm"
-                          (make-test-sheet
-                           (make-block (fixture-header) '(:dgh "SHMS")
-                                       '(:dgh ("8:35 am" "10:30 am"))
-                                       '(:dgh (("BW") ("BW"))))))
-      (declare (ignore out))
-      (ok (= 1 reads))
-      (ok (equal '() writes))
-      (ok (equal '(:passengers) (bn:booking-incomplete-missing condition)))
-      (ok (search "capitals for anyone new" (princ-to-string condition)))))
+  ;; unknown-lowercase-initials-are-missing-passengers
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "zz to the pool on April 9 at 2 pm to 4 pm"
+                        (make-test-sheet
+                         (make-block (fixture-header) '(:dgh "SHMS")
+                                     '(:dgh ("8:35 am" "10:30 am"))
+                                     '(:dgh (("BW") ("BW"))))))
+    (declare (ignore out))
+    (expect (= 1 reads))
+    (expect (equal '() writes))
+    (expect (equal '(:passengers) (bn:booking-incomplete-missing condition)))
+    (expect (search "capitals for anyone new" (princ-to-string condition))))
 
-  (testing "no-trip-and-no-times-asks-for-times"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "add BW to the pool trip on April 9"
-                          (make-test-sheet (make-block (fixture-header) '() '() '())))
-      (declare (ignore out))
-      (ok condition)
-      (ok (= 1 reads))
-      (ok (equal '() writes))
-      (ok (equal '(:dep-time :ret-time) (bn:booking-incomplete-missing condition)))
-      (ok (search "No existing trip to pool" (bn:booking-incomplete-preamble condition)))
-      (ok (string= "pool" (getf (bn:booking-incomplete-understood condition) :destination)))))
+  ;; no-trip-and-no-times-asks-for-times
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "add BW to the pool trip on April 9"
+                        (make-test-sheet (make-block (fixture-header) '() '() '())))
+    (declare (ignore out))
+    (expect condition)
+    (expect (= 1 reads))
+    (expect (equal '() writes))
+    (expect (equal '(:dep-time :ret-time) (bn:booking-incomplete-missing condition)))
+    (expect (search "No existing trip to pool" (bn:booking-incomplete-preamble condition)))
+    (expect (string= "pool" (getf (bn:booking-incomplete-understood condition) :destination))))
 
-  (testing "only-return-time-missing"
-    (multiple-value-bind (writes out reads condition)
-        (run-book-natural "BW to the pool on April 9 leaving at 8 am"
-                          (make-test-sheet (make-block (fixture-header) '() '() '())))
-      (declare (ignore writes out reads))
-      (ok (equal '(:ret-time) (bn:booking-incomplete-missing condition)))
-      (ok (string= "8:00 am" (getf (bn:booking-incomplete-understood condition) :dep-time)))))
+  ;; only-return-time-missing
+  (multiple-value-bind (writes out reads condition)
+      (run-book-natural "BW to the pool on April 9 leaving at 8 am"
+                        (make-test-sheet (make-block (fixture-header) '() '() '())))
+    (declare (ignore writes out reads))
+    (expect (equal '(:ret-time) (bn:booking-incomplete-missing condition)))
+    (expect (string= "8:00 am" (getf (bn:booking-incomplete-understood condition) :dep-time))))
 
-  (testing "book-natural-calls-propose-booking"
-    ;; The parsed pieces reach PROPOSE-BOOKING in the sheet's formats, with
-    ;; the pre-fetched trips passed through.
-    (let ((book-args nil))
-      (with-mocked-functions ((vb::fetch-all-trips (lambda (&key week) (declare (ignore week))
-                                                     (list (make-trip :destination "Pool"
-                                                                      :dep-passengers '("CG")))))
-                              (vb:propose-booking
-                               (lambda (day dest pax &key dep-time ret-time vehicle week trips)
-                                 (declare (ignore week))
-                                 (setf book-args (list :day day :dest dest :pax pax
-                                                       :dep dep-time :ret ret-time
-                                                       :vehicle vehicle :trips trips))
-                                 nil)))
-        (vb:book-natural
-         "I want to book the DGH for the pool next week Tuesday for cg and BW at seven PM to nine PM"
-         :week "Apr 6-12")
-        (ok (string= "Pool" (getf book-args :dest)))
-        (ok (equal '("CG" "BW") (getf book-args :pax)))
-        (ok (cl-ppcre:scan "^\\w+ \\w+ \\d+$" (getf book-args :day)))
-        (ok (string= "7:00 pm" (getf book-args :dep)))
-        (ok (string= "9:00 pm" (getf book-args :ret)))
-        (ok (eq :dgh (getf book-args :vehicle)))
-        (ok (= 1 (length (getf book-args :trips))))))))
+  ;; book-natural-calls-propose-booking
+  ;; The parsed pieces reach PROPOSE-BOOKING in the sheet's formats, with
+  ;; the pre-fetched trips passed through.
+  (let ((book-args nil))
+    (with-mocked-functions ((vb::fetch-all-trips (lambda (&key week) (declare (ignore week))
+                                                   (list (make-trip :destination "Pool"
+                                                                    :dep-passengers '("CG")))))
+                            (vb:propose-booking
+                             (lambda (day dest pax &key dep-time ret-time vehicle week trips)
+                               (declare (ignore week))
+                               (setf book-args (list :day day :dest dest :pax pax
+                                                     :dep dep-time :ret ret-time
+                                                     :vehicle vehicle :trips trips))
+                               nil)))
+      (vb:book-natural
+       "I want to book the DGH for the pool next week Tuesday for cg and BW at seven PM to nine PM"
+       :week "Apr 6-12")
+      (expect (string= "Pool" (getf book-args :dest)))
+      (expect (equal '("CG" "BW") (getf book-args :pax)))
+      (expect (cl-ppcre:scan "^\\w+ \\w+ \\d+$" (getf book-args :day)))
+      (expect (string= "7:00 pm" (getf book-args :dep)))
+      (expect (string= "9:00 pm" (getf book-args :ret)))
+      (expect (eq :dgh (getf book-args :vehicle)))
+      (expect (= 1 (length (getf book-args :trips)))))))
 
-(deftest proposal-tests
+(deftest proposal-tests (:suite van-booking)
   ;; PROPOSE-BOOKING decides what BOOK would write and writes nothing;
   ;; COMMIT-BOOKING writes it, after re-reading the sheet.  Fixtures as in
   ;; BOOK-TESTS: one block for "Thursday April 9" from sheet row 3.
-  (testing "a-new-booking-is-proposed-then-written"
-    (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
-          (proposal nil))
-      (multiple-value-bind (out writes reads)
-          (call-recording-writes
-           (lambda ()
-             (setf proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW" "CG")
-                                                :dep-time "8:00 am" :ret-time "10:00 am"
-                                                :trips trips)))
-           :sheet (empty-sheet))
-        (ok (string= "" out))
-        (ok (equal '() writes))
-        (ok (equal '() reads)))
-      (ok (eq :create (vb:proposal-action proposal)))
-      (ok (vb:proposal-clash-checked-p proposal))
-      (let ((view (vb:proposal-trip-view proposal)))
-        (ok (search "DGH" view))
-        (ok (search "Dentist" view))
-        (ok (search "8:00 am" view))
-        (ok (search "BW, CG" view))
-        ;; the list /view gives, not a table
-        (ok (uiop:string-prefix-p (format nil "*Thu Apr 9*~%• *8:00 am ") view)))
-      ;; nothing is booked that day yet
-      (ng (vb:proposal-day-view proposal))
-      ;; the write is BOOK's, after one re-read of the sheet
-      (let ((written nil))
-        (multiple-value-bind (out writes reads)
-            (call-recording-writes (lambda () (setf written (vb:commit-booking proposal)))
-                                   :sheet (empty-sheet))
-          (ok written)
-          (ok (search "Created DGH booking" out))
-        (ok (equal '("test-sheet") reads))
-        (ok (equal '(("F4" (("Dentist")) "test-sheet")
-                     ("F6" (("8:00 am")) "test-sheet")
-                     ("G6" (("10:00 am")) "test-sheet")
-                       ("F7:F8" (("BW") ("CG")) "test-sheet")
-                       ("G7:G8" (("BW") ("CG")) "test-sheet"))
-                     writes))))))
-
-  (testing "a-join-is-proposed-with-the-passengers-added"
-    (let* ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet"))
-           (proposal (vb:propose-booking "Thursday April 9" "SHMS" '("GG") :trips trips)))
-      (ok (eq :join (vb:proposal-action proposal)))
-      (ok (equal '("MM" "GG") (trip-dep-passengers (vb:proposal-trip proposal))))
-      (ok (equal '("MM" "GG") (trip-ret-passengers (vb:proposal-trip proposal))))
-      ;; the day as booked now shows MM alone
-      (let ((day (vb:proposal-day-view proposal)))
-        (ok (search "SHMS" day))
-        (ng (search "GG" day)))
-      (multiple-value-bind (out writes)
-          (call-recording-writes (lambda () (vb:commit-booking proposal))
-                                 :sheet (sheet-with-shms))
-        (ok (search "Added GG to DGH SHMS trip" out))
-        (ok (equal '(("F8:F8" (("GG")) "test-sheet")
-                     ("G8:G8" (("GG")) "test-sheet"))
-                   writes)))))
-
-  (testing "nobody-new-to-add-proposes-nothing"
-    (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda () (ng (vb:propose-booking "Thursday April 9" "SHMS" '("MM") :trips trips))))
-        (ok (search "MM is already on the DGH trip to SHMS" out))
-        (ok (equal '() writes)))))
-
-  (testing "a-clash-proposes-nothing"
-    ;; GG is on the LGH pool run 9-10, which overlaps the SHMS trip: refused
-    ;; before anyone is asked, as BOOK refuses it before writing.
-    (let* ((sheet (make-test-sheet
-                   (make-block "Thursday April 9           Thursday April 9"
-                               '(:dgh "SHMS" :lgh "Pool")
-                               '(:dgh ("8:35 am" "10:30 am") :lgh ("9:00 am" "10:00 am"))
-                               '(:dgh (("MM") ("MM")) :lgh (("GG") ("GG"))))))
-           (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
-      (multiple-value-bind (out writes reads)
-          (call-recording-writes
-           (lambda () (ng (vb:propose-booking "Thursday April 9" "SHMS" '("GG") :trips trips)))
-           :sheet sheet)
-        (ok (search "GG is already booked" out))
-        (ok (equal '() reads))
-        (ok (equal '() writes)))))
-
-  (testing "a-slot-taken-while-waiting-is-not-written-over"
-    ;; Proposed against an empty day; by the time of the yes, somebody else
-    ;; has the DGH.
-    (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
-           (proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW")
-                                         :dep-time "11:00 am" :ret-time "12:00 pm"
-                                         :trips trips)))
-      (multiple-value-bind (out writes)
-          (call-recording-writes (lambda () (ng (vb:commit-booking proposal)))
-                                 :sheet (sheet-with-shms))
-        (ok (search "while this request was being handled" out))
-        (ok (equal '() writes)))))
-
-  (testing "the-15th-is-not-the-1st"
-    ;; Every van is taken on Sunday November 1; the 15th, on the tab two
-    ;; weeks on, is free and has an SHMS trip.  A booking or a join for the
-    ;; 1st must not land on the 15th.
-    (let* ((full (make-block "Sunday November 1           Sunday November 1"
-                             '(:dgh "Mass" :lgh "Pool" :chevy "Shrine")
-                             '(:dgh ("8:00 am" "9:00 am") :lgh ("8:00 am" "9:00 am")
-                               :chevy ("8:00 am" "9:00 am"))
-                             '(:dgh (("MM") ("MM")) :lgh (("DM") ("DM")) :chevy (("CG") ("CG")))))
-           (later (make-block "Sunday November 15           Sunday November 15"
-                              '(:dgh "SHMS") '(:dgh ("1:00 pm" "2:00 pm"))
-                              '(:dgh (("BW") ("BW")))))
-           (trips (append (vb::parse-schedule (make-test-sheet full) :sheet-name "Oct 26-Nov 1")
-                          (vb::parse-schedule (make-test-sheet later) :sheet-name "Nov 9-15"))))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (ng (vb:propose-booking "Sunday November 1" "Dentist" '("GG")
-                                     :dep-time "10:00 am" :ret-time "11:00 am"
-                                     :trips trips))))
-        (ok (search "No available vehicle slots for Sunday November 1" out))
-        (ok (equal '() writes)))
-      (ok (signals (vb:propose-booking "Sunday November 1" "SHMS" '("GG") :trips trips)
-                   'bn:booking-incomplete))))
-
-  (testing "times-that-are-not-a-window-are-flagged"
-    (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
-           (proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW")
-                                         :dep-time "7:00 pm" :ret-time "10:00 am"
-                                         :trips trips)))
-      (ok proposal)
-      (ng (vb:proposal-clash-checked-p proposal))))
-
-  (testing "an-edit-is-proposed-afresh-and-writes-nothing"
-    (let ((vb::*weeks* '("Apr 6-12"))
-          (sheet (make-test-sheet
-                  (make-block (fixture-header) '(:dgh "SHMS")
-                              '(:dgh ("8:35 am" "10:30 am"))
-                              '(:dgh (("MM") ("MM"))))))
-          (proposal nil))
-      (multiple-value-bind (out writes)
-          (call-recording-writes
-           (lambda ()
-             (setf proposal (vb:propose-natural "BW to the dentist on April 9 from 11 am to noon")))
-           :sheet sheet)
-        (ok (string= "" out))
-        (ok (equal '() writes)))
-      ;; the DGH is out on the SHMS trip, so the LGH is the first van free
-      (ok (eq :lgh (trip-vehicle (vb:proposal-trip proposal))))
-      ;; the vehicle and the return change; the rest is kept
-      (let ((revised nil) (changed nil))
-        (multiple-value-bind (out writes reads)
-            (call-recording-writes
-             (lambda ()
-               (multiple-value-setq (revised changed)
-                 (vb:revise-proposal proposal "take the Chevy, back at 1")))
-             :sheet sheet)
-          (ok (string= "" out))
-          (ok (equal '("Apr 6-12") reads))
-          (ok (equal '() writes)))
-        (ok (equal '(:ret-time :vehicle) changed))
-        (let ((trip (vb:proposal-trip revised)))
-          (ok (eq :chevy (trip-vehicle trip)))
-          (ok (string= "dentist" (trip-destination trip)))
-          (ok (string= "11:00 am" (trip-departure trip)))
-          (ok (string= "1:00 pm" (trip-return-time trip)))
-          (ok (equal '("BW") (trip-dep-passengers trip)))))
-      ;; naming the trip on the sheet turns it into a join, with BW added
-      (let ((revised nil))
-        (call-recording-writes
-         (lambda () (setf revised (vb:revise-proposal proposal "the SHMS trip")))
-         :sheet sheet)
-        (ok (eq :join (vb:proposal-action revised)))
-        (ok (equal '("MM" "BW") (trip-dep-passengers (vb:proposal-trip revised)))))
-      ;; words that change nothing give nothing back
-      (let ((result :unset))
+  ;; a-new-booking-is-proposed-then-written
+  (let ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
+        (proposal nil))
+    (multiple-value-bind (out writes reads)
         (call-recording-writes
          (lambda ()
-           (setf result (multiple-value-list (vb:revise-proposal proposal "please"))))
+           (setf proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW" "CG")
+                                              :dep-time "8:00 am" :ret-time "10:00 am"
+                                              :trips trips)))
+         :sheet (empty-sheet))
+      (expect (string= "" out))
+      (expect (equal '() writes))
+      (expect (equal '() reads)))
+    (expect (eq :create (vb:proposal-action proposal)))
+    (expect (vb:proposal-clash-checked-p proposal))
+    (let ((view (vb:proposal-trip-view proposal)))
+      (expect (search "DGH" view))
+      (expect (search "Dentist" view))
+      (expect (search "8:00 am" view))
+      (expect (search "BW, CG" view))
+      ;; the list /view gives, not a table
+      (expect (uiop:string-prefix-p (format nil "*Thu Apr 9*~%• *8:00 am ") view)))
+    ;; nothing is booked that day yet
+    (expect (not (vb:proposal-day-view proposal)))
+    ;; the write is BOOK's, after one re-read of the sheet
+    (let ((written nil))
+      (multiple-value-bind (out writes reads)
+          (call-recording-writes (lambda () (setf written (vb:commit-booking proposal)))
+                                 :sheet (empty-sheet))
+        (expect written)
+        (expect (search "Created DGH booking" out))
+      (expect (equal '("test-sheet") reads))
+      (expect (equal '(("F4" (("Dentist")) "test-sheet")
+                       ("F6" (("8:00 am")) "test-sheet")
+                       ("G6" (("10:00 am")) "test-sheet")
+                         ("F7:F8" (("BW") ("CG")) "test-sheet")
+                         ("G7:G8" (("BW") ("CG")) "test-sheet"))
+                       writes)))))
+
+  ;; a-join-is-proposed-with-the-passengers-added
+  (let* ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet"))
+         (proposal (vb:propose-booking "Thursday April 9" "SHMS" '("GG") :trips trips)))
+    (expect (eq :join (vb:proposal-action proposal)))
+    (expect (equal '("MM" "GG") (trip-dep-passengers (vb:proposal-trip proposal))))
+    (expect (equal '("MM" "GG") (trip-ret-passengers (vb:proposal-trip proposal))))
+    ;; the day as booked now shows MM alone
+    (let ((day (vb:proposal-day-view proposal)))
+      (expect (search "SHMS" day))
+      (expect (not (search "GG" day))))
+    (multiple-value-bind (out writes)
+        (call-recording-writes (lambda () (vb:commit-booking proposal))
+                               :sheet (sheet-with-shms))
+      (expect (search "Added GG to DGH SHMS trip" out))
+      (expect (equal '(("F8:F8" (("GG")) "test-sheet")
+                       ("G8:G8" (("GG")) "test-sheet"))
+                     writes))))
+
+  ;; nobody-new-to-add-proposes-nothing
+  (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda () (expect (not (vb:propose-booking "Thursday April 9" "SHMS" '("MM") :trips trips)))))
+      (expect (search "MM is already on the DGH trip to SHMS" out))
+      (expect (equal '() writes))))
+
+  ;; a-clash-proposes-nothing
+  ;; GG is on the LGH pool run 9-10, which overlaps the SHMS trip: refused
+  ;; before anyone is asked, as BOOK refuses it before writing.
+  (let* ((sheet (make-test-sheet
+                 (make-block "Thursday April 9           Thursday April 9"
+                             '(:dgh "SHMS" :lgh "Pool")
+                             '(:dgh ("8:35 am" "10:30 am") :lgh ("9:00 am" "10:00 am"))
+                             '(:dgh (("MM") ("MM")) :lgh (("GG") ("GG"))))))
+         (trips (vb::parse-schedule sheet :sheet-name "test-sheet")))
+    (multiple-value-bind (out writes reads)
+        (call-recording-writes
+         (lambda () (expect (not (vb:propose-booking "Thursday April 9" "SHMS" '("GG") :trips trips))))
          :sheet sheet)
-        (ok (equal '(nil nil) result))))))
+      (expect (search "GG is already booked" out))
+      (expect (equal '() reads))
+      (expect (equal '() writes))))
+
+  ;; a-slot-taken-while-waiting-is-not-written-over
+  ;; Proposed against an empty day; by the time of the yes, somebody else
+  ;; has the DGH.
+  (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
+         (proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW")
+                                       :dep-time "11:00 am" :ret-time "12:00 pm"
+                                       :trips trips)))
+    (multiple-value-bind (out writes)
+        (call-recording-writes (lambda () (expect (not (vb:commit-booking proposal))))
+                               :sheet (sheet-with-shms))
+      (expect (search "while this request was being handled" out))
+      (expect (equal '() writes))))
+
+  ;; the-15th-is-not-the-1st
+  ;; Every van is taken on Sunday November 1; the 15th, on the tab two
+  ;; weeks on, is free and has an SHMS trip.  A booking or a join for the
+  ;; 1st must not land on the 15th.
+  (let* ((full (make-block "Sunday November 1           Sunday November 1"
+                           '(:dgh "Mass" :lgh "Pool" :chevy "Shrine")
+                           '(:dgh ("8:00 am" "9:00 am") :lgh ("8:00 am" "9:00 am")
+                             :chevy ("8:00 am" "9:00 am"))
+                           '(:dgh (("MM") ("MM")) :lgh (("DM") ("DM")) :chevy (("CG") ("CG")))))
+         (later (make-block "Sunday November 15           Sunday November 15"
+                            '(:dgh "SHMS") '(:dgh ("1:00 pm" "2:00 pm"))
+                            '(:dgh (("BW") ("BW")))))
+         (trips (append (vb::parse-schedule (make-test-sheet full) :sheet-name "Oct 26-Nov 1")
+                        (vb::parse-schedule (make-test-sheet later) :sheet-name "Nov 9-15"))))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (expect (not (vb:propose-booking "Sunday November 1" "Dentist" '("GG")
+                                            :dep-time "10:00 am" :ret-time "11:00 am"
+                                            :trips trips)))))
+      (expect (search "No available vehicle slots for Sunday November 1" out))
+      (expect (equal '() writes)))
+    (expect-signals bn:booking-incomplete
+                      (vb:propose-booking "Sunday November 1" "SHMS" '("GG") :trips trips)))
+
+  ;; times-that-are-not-a-window-are-flagged
+  (let* ((trips (vb::parse-schedule (empty-sheet) :sheet-name "test-sheet"))
+         (proposal (vb:propose-booking "Thursday April 9" "Dentist" '("BW")
+                                       :dep-time "7:00 pm" :ret-time "10:00 am"
+                                       :trips trips)))
+    (expect proposal)
+    (expect (not (vb:proposal-clash-checked-p proposal))))
+
+  ;; an-edit-is-proposed-afresh-and-writes-nothing
+  (let ((vb::*weeks* '("Apr 6-12"))
+        (sheet (make-test-sheet
+                (make-block (fixture-header) '(:dgh "SHMS")
+                            '(:dgh ("8:35 am" "10:30 am"))
+                            '(:dgh (("MM") ("MM"))))))
+        (proposal nil))
+    (multiple-value-bind (out writes)
+        (call-recording-writes
+         (lambda ()
+           (setf proposal (vb:propose-natural "BW to the dentist on April 9 from 11 am to noon")))
+         :sheet sheet)
+      (expect (string= "" out))
+      (expect (equal '() writes)))
+    ;; the DGH is out on the SHMS trip, so the LGH is the first van free
+    (expect (eq :lgh (trip-vehicle (vb:proposal-trip proposal))))
+    ;; the vehicle and the return change; the rest is kept
+    (let ((revised nil) (changed nil))
+      (multiple-value-bind (out writes reads)
+          (call-recording-writes
+           (lambda ()
+             (multiple-value-setq (revised changed)
+               (vb:revise-proposal proposal "take the Chevy, back at 1")))
+           :sheet sheet)
+        (expect (string= "" out))
+        (expect (equal '("Apr 6-12") reads))
+        (expect (equal '() writes)))
+      (expect (equal '(:ret-time :vehicle) changed))
+      (let ((trip (vb:proposal-trip revised)))
+        (expect (eq :chevy (trip-vehicle trip)))
+        (expect (string= "dentist" (trip-destination trip)))
+        (expect (string= "11:00 am" (trip-departure trip)))
+        (expect (string= "1:00 pm" (trip-return-time trip)))
+        (expect (equal '("BW") (trip-dep-passengers trip)))))
+    ;; naming the trip on the sheet turns it into a join, with BW added
+    (let ((revised nil))
+      (call-recording-writes
+       (lambda () (setf revised (vb:revise-proposal proposal "the SHMS trip")))
+       :sheet sheet)
+      (expect (eq :join (vb:proposal-action revised)))
+      (expect (equal '("MM" "BW") (trip-dep-passengers (vb:proposal-trip revised)))))
+    ;; words that change nothing give nothing back
+    (let ((result :unset))
+      (call-recording-writes
+       (lambda ()
+         (setf result (multiple-value-list (vb:revise-proposal proposal "please"))))
+       :sheet sheet)
+      (expect (equal '(nil nil) result)))))
 
 (defvar *gets* '()
   "The GETs the REPLY mock answered, most recent first: each its URL and
@@ -2084,400 +2086,412 @@ or, when SECRET is NIL, empty, which APPS-SCRIPT-SECRET takes as unset."
            (funcall thunk))
       (setf (uiop:getenv "VAN_SCHEDULE_SECRET") (or saved "")))))
 
-(deftest sheet-io-tests
-  (testing "write-range-payload"
-    (let ((requests '()) (*gets* '()))
-      (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
-                              (http-request
-                               (web-app
-                                (lambda (uri &rest args)
-                                  (push (list* uri args) requests)
-                                  (values "" 302 '((:location . "https://example.invalid/result"))))
-                                (reply (alexandria:plist-hash-table
-                                        '("updatedCells" 1) :test #'equal)))))
-        (ok (eql 1 (gethash "updatedCells"
-                            (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26"))))
-        (ok (= 1 (length requests)))
-        (ok (equal '("https://example.invalid/result") (mapcar #'first *gets*)))
-        (destructuring-bind (uri &key method content content-type (redirect t)) (first requests)
-          (ok (search "script.google.com" uri))
-          (ok (search (format nil "spreadsheetId=~a" vb::*spreadsheet-id*) uri))
-          (ok (eq :post method))
-          (ng redirect)
-          (ok (string= "application/json" content-type))
-          (let* ((payload (com.inuoe.jzon:parse content))
-                 (arguments (gethash "arguments" payload))
-                 (body (gethash "body" payload)))
-            (ok (string= "test-secret" (gethash "secret" payload)))
-            (ok (string= "Apr 20-26!F4" (gethash "range" arguments)))
-            (ok (string= "USER_ENTERED" (gethash "valueInputOption" arguments)))
-            (ok (equalp #(#("SHMS")) (gethash "values" body))))))
-      ;; without a sheet name the range is unqualified
-      (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
-                              (http-request
-                               (web-app
-                                (lambda (uri &rest args)
-                                  (declare (ignore uri))
-                                  (push args requests)
-                                  (values "" 302 '((:location . "https://example.invalid/r")))))))
-        (vb:write-range "F7:F8" '(("BW") ("CG")))
-        (let ((payload (com.inuoe.jzon:parse (getf (first requests) :content))))
-          (ok (string= "F7:F8" (gethash "range" (gethash "arguments" payload))))
-          (ok (equalp #(#("BW") #("CG")) (gethash "values" (gethash "body" payload))))))))
+(deftest sheet-io-tests (:suite van-booking)
+  ;; write-range-payload
+  (let ((requests '()) (*gets* '()))
+    (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
+                            (http-request
+                             (web-app
+                              (lambda (uri &rest args)
+                                (push (list* uri args) requests)
+                                (values "" 302 '((:location . "https://example.invalid/result"))))
+                              (reply (alexandria:plist-hash-table
+                                      '("updatedCells" 1) :test #'equal)))))
+      (expect (eql 1 (gethash "updatedCells"
+                              (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26"))))
+      (expect (= 1 (length requests)))
+      (expect (equal '("https://example.invalid/result") (mapcar #'first *gets*)))
+      (destructuring-bind (uri &key method content content-type (redirect t)) (first requests)
+        (expect (search "script.google.com" uri))
+        (expect (search (format nil "spreadsheetId=~a" vb::*spreadsheet-id*) uri))
+        (expect (eq :post method))
+        (expect (not redirect))
+        (expect (string= "application/json" content-type))
+        (let* ((payload (com.inuoe.jzon:parse content))
+               (arguments (gethash "arguments" payload))
+               (body (gethash "body" payload)))
+          (expect (string= "test-secret" (gethash "secret" payload)))
+          (expect (string= "Apr 20-26!F4" (gethash "range" arguments)))
+          (expect (string= "USER_ENTERED" (gethash "valueInputOption" arguments)))
+          (expect (equalp #(#("SHMS")) (gethash "values" body))))))
+    ;; without a sheet name the range is unqualified
+    (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
+                            (http-request
+                             (web-app
+                              (lambda (uri &rest args)
+                                (declare (ignore uri))
+                                (push args requests)
+                                (values "" 302 '((:location . "https://example.invalid/r")))))))
+      (vb:write-range "F7:F8" '(("BW") ("CG")))
+      (let ((payload (com.inuoe.jzon:parse (getf (first requests) :content))))
+        (expect (string= "F7:F8" (gethash "range" (gethash "arguments" payload))))
+        (expect (equalp #(#("BW") #("CG")) (gethash "values" (gethash "body" payload)))))))
 
-  (testing "write-range-without-redirect-errors"
+  ;; write-range-without-redirect-errors
+  (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
+                          (http-request
+                           (web-app
+                            (lambda (uri &rest args)
+                              (declare (ignore uri args))
+                              (values "" 200 '())))))
+    (expect-signals error (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26")))
+
+  ;; write-range-needs-the-secret
+  ;; The web app refuses a write without it, so none is sent.
+  (let ((requests '()))
+    (with-mocked-functions ((http-request
+                             (lambda (uri &rest args)
+                               (push (list* uri args) requests)
+                               (values "" 200 '()))))
+      (call-with-schedule-secret
+       nil
+       (lambda ()
+         (expect-signals error (vb::apps-script-secret))
+         (expect-signals error (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26"))
+         (expect (null requests))))
+      (call-with-schedule-secret
+       "from-the-environment"
+       (lambda ()
+         (expect (string= "from-the-environment" (vb::apps-script-secret)))))))
+
+  ;; write-range-error-reply-errors
+  ;; A write the script could not make, e.g. to a protected range, is an
+  ;; error rather than a booking that silently did not happen.
+  (let ((*gets* '()))
     (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
                             (http-request
                              (web-app
                               (lambda (uri &rest args)
                                 (declare (ignore uri args))
-                                (values "" 200 '())))))
-      (ok (signals (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26") 'error))))
+                                (values "" 302 '((:location . "https://example.invalid/r"))))
+                              (reply (alexandria:plist-hash-table
+                                      '("error" "Exception: protected") :test #'equal)))))
+      (expect-signals error (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26"))))
 
-  (testing "write-range-needs-the-secret"
-    ;; The web app refuses a write without it, so none is sent.
-    (let ((requests '()))
-      (with-mocked-functions ((http-request
-                               (lambda (uri &rest args)
-                                 (push (list* uri args) requests)
-                                 (values "" 200 '()))))
-        (call-with-schedule-secret
-         nil
-         (lambda ()
-           (ok (signals (vb::apps-script-secret) 'error))
-           (ok (signals (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26") 'error))
-           (ok (null requests))))
-        (call-with-schedule-secret
-         "from-the-environment"
-         (lambda ()
-           (ok (string= "from-the-environment" (vb::apps-script-secret))))))))
+  ;; read-sheet-asks-the-web-app
+  (let ((*gets* '()))
+    (with-mocked-functions ((http-request (reply #(#("a" "b") #("c" "d")))))
+      (expect (equal '(("a" "b") ("c" "d")) (vb:read-sheet "Apr 20-26")))
+      (expect (= 1 (length *gets*)))
+      (expect (string= vb::*apps-script-url* (first (first *gets*))))
+      (expect (string= "values" (query-parameter (first *gets*) "action")))
+      (expect (string= "Apr 20-26" (query-parameter (first *gets*) "sheet")))
+      (expect (string= vb::*spreadsheet-id* (query-parameter (first *gets*) "spreadsheetId")))))
 
-  (testing "write-range-error-reply-errors"
-    ;; A write the script could not make, e.g. to a protected range, is an
-    ;; error rather than a booking that silently did not happen.
-    (let ((*gets* '()))
-      (with-mocked-functions ((vb::apps-script-secret (constantly "test-secret"))
-                              (http-request
-                               (web-app
-                                (lambda (uri &rest args)
-                                  (declare (ignore uri args))
-                                  (values "" 302 '((:location . "https://example.invalid/r"))))
-                                (reply (alexandria:plist-hash-table
-                                        '("error" "Exception: protected") :test #'equal)))))
-        (ok (signals (vb:write-range "F4" '(("SHMS")) :sheet-name "Apr 20-26") 'error)))))
+  ;; read-sheet-keeps-sheet-rows
+  ;; Row N of what READ-SHEET returns must be row N of the sheet, because
+  ;; that is how PARSE-SCHEDULE knows where a block is.
+  (let ((*gets* '())
+        (rows #(#("title" "" "") #("" "" "")
+                #("Monday April 20" "" "Chevy") #("" "two lines" "") #("" "" "Dep.")
+                #("" "" "") #("" "" "") #("" "" "") #("" "" "")
+                #("" "" "Chevy") #("" "" "") #("" "" "Dep.") #("" "" "") #("" "" ""))))
+    (with-mocked-functions ((http-request (reply rows)))
+      (let ((rows (vb:read-sheet "Apr 20-26")))
+        (expect (= 14 (length rows)))
+        (expect (equal '("Monday April 20" "" "Chevy") (third rows)))
+        (expect (equal '("" "" "Chevy") (tenth rows)))
+        (expect (equal '(3 10)
+                       (remove-duplicates
+                        (mapcar #'trip-block-start-row (vb::parse-schedule rows))))))))
 
-  (testing "read-sheet-asks-the-web-app"
-    (let ((*gets* '()))
-      (with-mocked-functions ((http-request (reply #(#("a" "b") #("c" "d")))))
-        (ok (equal '(("a" "b") ("c" "d")) (vb:read-sheet "Apr 20-26")))
-        (ok (= 1 (length *gets*)))
-        (ok (string= vb::*apps-script-url* (first (first *gets*))))
-        (ok (string= "values" (query-parameter (first *gets*) "action")))
-        (ok (string= "Apr 20-26" (query-parameter (first *gets*) "sheet")))
-        (ok (string= vb::*spreadsheet-id* (query-parameter (first *gets*) "spreadsheetId"))))))
+  ;; read-sheet-error-reply-errors
+  (let ((*gets* '()))
+    (with-mocked-functions ((http-request (reply (alexandria:plist-hash-table
+                                                  '("error" "Error: The spreadsheet has no tab named Nov 2-8")
+                                                  :test #'equal))))
+      (expect-signals error (vb:read-sheet "Nov 2-8")))))
 
-  (testing "read-sheet-keeps-sheet-rows"
-    ;; Row N of what READ-SHEET returns must be row N of the sheet, because
-    ;; that is how PARSE-SCHEDULE knows where a block is.
-    (let ((*gets* '())
-          (rows #(#("title" "" "") #("" "" "")
-                  #("Monday April 20" "" "Chevy") #("" "two lines" "") #("" "" "Dep.")
-                  #("" "" "") #("" "" "") #("" "" "") #("" "" "")
-                  #("" "" "Chevy") #("" "" "") #("" "" "Dep.") #("" "" "") #("" "" ""))))
-      (with-mocked-functions ((http-request (reply rows)))
-        (let ((rows (vb:read-sheet "Apr 20-26")))
-          (ok (= 14 (length rows)))
-          (ok (equal '("Monday April 20" "" "Chevy") (third rows)))
-          (ok (equal '("" "" "Chevy") (tenth rows)))
-          (ok (equal '(3 10)
-                     (remove-duplicates
-                      (mapcar #'trip-block-start-row (vb::parse-schedule rows)))))))))
-
-  (testing "read-sheet-error-reply-errors"
-    (let ((*gets* '()))
-      (with-mocked-functions ((http-request (reply (alexandria:plist-hash-table
-                                                    '("error" "Error: The spreadsheet has no tab named Nov 2-8")
-                                                    :test #'equal))))
-        (ok (signals (vb:read-sheet "Nov 2-8") 'error))))))
-
-(deftest sheet-discovery-tests
+(deftest sheet-discovery-tests (:suite van-booking)
   ;; The week tabs are discovered from the spreadsheet rather than
   ;; hardcoded, so /view keeps working as weeks are added.
-  (testing "sheet-tabs-asks-the-web-app"
-    (let ((*gets* '()))
-      (with-mocked-functions ((http-request (reply #("Aug 31-Sep 6" "Sep 7-13" "St's / Dates" "Apr 13-19 "))))
-        ;; every tab, in tab order, trailing space kept
-        (ok (equal '("Aug 31-Sep 6" "Sep 7-13" "St's / Dates" "Apr 13-19 ")
-                   (vb:sheet-tabs)))
-        (ok (= 1 (length *gets*)))
-        (ok (string= "tabs" (query-parameter (first *gets*) "action")))
-        (ok (string= vb::*spreadsheet-id* (query-parameter (first *gets*) "spreadsheetId"))))))
+  ;; sheet-tabs-asks-the-web-app
+  (let ((*gets* '()))
+    (with-mocked-functions ((http-request (reply #("Aug 31-Sep 6" "Sep 7-13" "St's / Dates" "Apr 13-19 "))))
+      ;; every tab, in tab order, trailing space kept
+      (expect (equal '("Aug 31-Sep 6" "Sep 7-13" "St's / Dates" "Apr 13-19 ")
+                     (vb:sheet-tabs)))
+      (expect (= 1 (length *gets*)))
+      (expect (string= "tabs" (query-parameter (first *gets*) "action")))
+      (expect (string= vb::*spreadsheet-id* (query-parameter (first *gets*) "spreadsheetId")))))
 
-  (testing "week-sheets-filters-caches-and-refreshes"
-    (let ((fetches 0)
-          (vb::*weeks* nil)
-          (vb::*week-sheets-cache* nil)
-          (vb::*week-sheets-cache-seconds* 300))
-      (with-mocked-functions ((vb:sheet-tabs
-                               (lambda ()
-                                 (incf fetches)
-                                 (if (= fetches 1)
-                                     '("Aug 31-Sep 6" "Fall 2026" "Sep 7-13"
-                                       "Dates" "Blank Temp" "Week 1-2")
-                                     '("Sep 14-20")))))
-        ;; only week-shaped tab names survive, in tab order
-        (ok (equal '("Aug 31-Sep 6" "Sep 7-13") (vb:week-sheets)))
-        (ok (= 1 fetches))
-        ;; a second call within the TTL reuses the cache
-        (ok (equal '("Aug 31-Sep 6" "Sep 7-13") (vb:week-sheets)))
-        (ok (= 1 fetches))
-        ;; :refresh forces a new fetch
-        (ok (equal '("Sep 14-20") (vb:week-sheets :refresh t)))
-        (ok (= 2 fetches))
-        ;; an expired cache is fetched again
-        (let ((vb::*week-sheets-cache-seconds* 0))
-          (ok (equal '("Sep 14-20") (vb:week-sheets)))
-          (ok (= 3 fetches)))
-        ;; a fixed *weeks* bypasses discovery entirely
-        (let ((vb::*weeks* '("Apr 20-26")))
-          (ok (equal '("Apr 20-26") (vb:week-sheets)))
-          (ok (= 3 fetches))))))
+  ;; week-sheets-filters-caches-and-refreshes
+  (let ((fetches 0)
+        (vb::*weeks* nil)
+        (vb::*week-sheets-cache* nil)
+        (vb::*week-sheets-cache-seconds* 300))
+    (with-mocked-functions ((vb:sheet-tabs
+                             (lambda ()
+                               (incf fetches)
+                               (if (= fetches 1)
+                                   '("Aug 31-Sep 6" "Fall 2026" "Sep 7-13"
+                                     "Dates" "Blank Temp" "Week 1-2")
+                                   '("Sep 14-20")))))
+      ;; only week-shaped tab names survive, in tab order
+      (expect (equal '("Aug 31-Sep 6" "Sep 7-13") (vb:week-sheets)))
+      (expect (= 1 fetches))
+      ;; a second call within the TTL reuses the cache
+      (expect (equal '("Aug 31-Sep 6" "Sep 7-13") (vb:week-sheets)))
+      (expect (= 1 fetches))
+      ;; :refresh forces a new fetch
+      (expect (equal '("Sep 14-20") (vb:week-sheets :refresh t)))
+      (expect (= 2 fetches))
+      ;; an expired cache is fetched again
+      (let ((vb::*week-sheets-cache-seconds* 0))
+        (expect (equal '("Sep 14-20") (vb:week-sheets)))
+        (expect (= 3 fetches)))
+      ;; a fixed *weeks* bypasses discovery entirely
+      (let ((vb::*weeks* '("Apr 20-26")))
+        (expect (equal '("Apr 20-26") (vb:week-sheets)))
+        (expect (= 3 fetches)))))
 
-  (testing "lookups-use-discovered-weeks"
-    ;; The regression behind "No schedule sheets cover Friday September 4":
-    ;; a week present in the spreadsheet but absent from any hardcoded list.
-    (let ((vb::*weeks* nil)
-          (vb::*week-sheets-cache* nil)
-          (year (local-time:timestamp-year (bn:today))))
-      (with-mocked-functions ((vb:sheet-tabs
-                               (lambda () '("Aug 31-Sep 6" "Dates" "Sep 7-13"))))
-        (ok (string= "Aug 31-Sep 6"
-                     (vb::find-week-sheet (bn:parse-day (format nil "September 4 ~D" year)))))
-        (ok (equal '("Aug 31-Sep 6" "Sep 7-13")
-                   (vb::find-week-sheets-in-range (+ (* year 10000) 904) (+ (* year 10000) 908))))
-        (ng (vb::find-week-sheet (bn:parse-day (format nil "December 25 ~D" year))))
-        ;; fetch-all-trips reads exactly the discovered week sheets
-        (let ((reads '()))
-          (with-mocked-functions ((vb:read-sheet (lambda (sheet-name)
-                                                   (push sheet-name reads)
-                                                   (make-test-sheet))))
-            (vb:fetch-all-trips)
-            (ok (equal '("Aug 31-Sep 6" "Sep 7-13") (reverse reads)))))))))
+  ;; lookups-use-discovered-weeks
+  ;; The regression behind "No schedule sheets cover Friday September 4":
+  ;; a week present in the spreadsheet but absent from any hardcoded list.
+  (let ((vb::*weeks* nil)
+        (vb::*week-sheets-cache* nil)
+        (year (local-time:timestamp-year (bn:today))))
+    (with-mocked-functions ((vb:sheet-tabs
+                             (lambda () '("Aug 31-Sep 6" "Dates" "Sep 7-13"))))
+      (expect (string= "Aug 31-Sep 6"
+                       (vb::find-week-sheet (bn:parse-day (format nil "September 4 ~D" year)))))
+      (expect (equal '("Aug 31-Sep 6" "Sep 7-13")
+                     (vb::find-week-sheets-in-range (+ (* year 10000) 904) (+ (* year 10000) 908))))
+      (expect (not (vb::find-week-sheet (bn:parse-day (format nil "December 25 ~D" year)))))
+      ;; fetch-all-trips reads exactly the discovered week sheets
+      (let ((reads '()))
+        (with-mocked-functions ((vb:read-sheet (lambda (sheet-name)
+                                                 (push sheet-name reads)
+                                                 (make-test-sheet))))
+          (vb:fetch-all-trips)
+          (expect (equal '("Aug 31-Sep 6" "Sep 7-13") (reverse reads))))))))
 
-(deftest driver-helpers
-  (testing "departure-universal-time"
-    (let ((ut (vb::trip-departure-universal-time (make-trip :departure "8:35 am"))))
-      (ok ut)
-      (multiple-value-bind (s m h day month year) (decode-universal-time ut)
-        (multiple-value-bind (ts tm th tday tmonth tyear) (decode-universal-time (get-universal-time))
-          (declare (ignore ts tm th))
-          (ok (= 0 s))
-          (ok (= 35 m))
-          (ok (= 8 h))
-          (ok (= tday day))
-          (ok (= tmonth month))
-          (ok (= tyear year)))))
-    (multiple-value-bind (s m h) (decode-universal-time
-                                  (vb::trip-departure-universal-time (make-trip :departure "12:35 pm")))
-      (declare (ignore s))
-      (ok (= 35 m))
-      (ok (= 12 h)))
-    (ng (vb::trip-departure-universal-time (make-trip :departure "")))
-    (ng (vb::trip-departure-universal-time (make-trip :departure nil)))
-    (ng (vb::trip-departure-universal-time (make-trip :departure "garbage"))))
+(deftest driver-helpers (:suite van-booking)
+  ;; departure-universal-time
+  (let ((ut (vb::trip-departure-universal-time (make-trip :departure "8:35 am"))))
+    (expect ut)
+    (multiple-value-bind (s m h day month year) (decode-universal-time ut)
+      (multiple-value-bind (ts tm th tday tmonth tyear) (decode-universal-time (get-universal-time))
+        (declare (ignore ts tm th))
+        (expect (= 0 s))
+        (expect (= 35 m))
+        (expect (= 8 h))
+        (expect (= tday day))
+        (expect (= tmonth month))
+        (expect (= tyear year)))))
+  (multiple-value-bind (s m h) (decode-universal-time
+                                (vb::trip-departure-universal-time (make-trip :departure "12:35 pm")))
+    (declare (ignore s))
+    (expect (= 35 m))
+    (expect (= 12 h)))
+  (expect (not (vb::trip-departure-universal-time (make-trip :departure ""))))
+  (expect (not (vb::trip-departure-universal-time (make-trip :departure nil))))
+  (expect (not (vb::trip-departure-universal-time (make-trip :departure "garbage"))))
 
-  (testing "a leg is timed on the day its block is read for"
-    ;; TODAYS-TRIPS reads TODAY's block, so its legs fall on TODAY, whatever
-    ;; CL's clock says: on 2026-12-07 at 7:25 pm EST, when LOCAL-TIME's zone
-    ;; was UTC's, Tuesday's 7:55 pm return was timed on Monday and reminded.
-    (let* ((bn:*now* (local-time:timestamp+ (local-time:now) 3 :day))
-           (leaves (local-time:universal-to-timestamp
-                    (vb::today-universal-time "7:55 pm"))))
-      (ok (= (local-time:timestamp-day bn:*now*) (local-time:timestamp-day leaves)))
-      (ok (= 19 (local-time:timestamp-hour leaves)))
-      (ok (= 55 (local-time:timestamp-minute leaves)))))
+  ;; a leg is timed on the day its block is read for
+  ;; TODAYS-TRIPS reads TODAY's block, so its legs fall on TODAY, whatever
+  ;; CL's clock says: on 2026-12-07 at 7:25 pm EST, when LOCAL-TIME's zone
+  ;; was UTC's, Tuesday's 7:55 pm return was timed on Monday and reminded.
+  (let* ((bn:*now* (local-time:timestamp+ (local-time:now) 3 :day))
+         (leaves (local-time:universal-to-timestamp
+                  (vb::today-universal-time "7:55 pm"))))
+    (expect (= (local-time:timestamp-day bn:*now*) (local-time:timestamp-day leaves)))
+    (expect (= 19 (local-time:timestamp-hour leaves)))
+    (expect (= 55 (local-time:timestamp-minute leaves))))
 
-  (testing "passenger-trips-today"
-    (let* ((day-str (bn:format-booking-day (bn:today)))
-           (sheet (make-test-sheet
-                   (make-block (format nil "~a           ~a" day-str day-str)
-                               '(:dgh "SHMS" :lgh "Shrine")
-                               '(:dgh ("8:00 am" "10:00 am") :lgh ("5:00 pm" "8:00 pm"))
-                               '(:dgh (("BW" "CG") ("BW" "CG")) :lgh (("CG") ("CG")))))))
-      (call-with-mock-read-sheet
-       sheet
-       (lambda ()
-         ;; a week range covering every day of the year
-         (let ((vb::*weeks* '("Jan 1-Dec 31")))
-           (let ((trips (vb::trips-for-passenger-today "BW")))
-             (ok (= 1 (length trips)))
-             (ok (string= "SHMS" (trip-destination (first trips)))))
-           ;; CG drives the LGH trip and rides on the DGH one: both count
-           (let ((trips (vb::trips-for-passenger-today "cg")))
-             (ok (equal '("SHMS" "Shrine")
-                        (sort (mapcar #'trip-destination trips) #'string<))))
-           (ok (equal '() (vb::trips-for-passenger-today "ZZ"))))
-         ;; no sheet covers today
-         (let ((vb::*weeks* '("Feb 30-Feb 31")))
-           (ok (equal '() (vb::trips-for-passenger-today "BW"))))))))
+  ;; passenger-trips-today
+  (let* ((day-str (bn:format-booking-day (bn:today)))
+         (sheet (make-test-sheet
+                 (make-block (format nil "~a           ~a" day-str day-str)
+                             '(:dgh "SHMS" :lgh "Shrine")
+                             '(:dgh ("8:00 am" "10:00 am") :lgh ("5:00 pm" "8:00 pm"))
+                             '(:dgh (("BW" "CG") ("BW" "CG")) :lgh (("CG") ("CG")))))))
+    (call-with-mock-read-sheet
+     sheet
+     (lambda ()
+       ;; a week range covering every day of the year
+       (let ((vb::*weeks* '("Jan 1-Dec 31")))
+         (let ((trips (vb::trips-for-passenger-today "BW")))
+           (expect (= 1 (length trips)))
+           (expect (string= "SHMS" (trip-destination (first trips)))))
+         ;; CG drives the LGH trip and rides on the DGH one: both count
+         (let ((trips (vb::trips-for-passenger-today "cg")))
+           (expect (equal '("SHMS" "Shrine")
+                          (sort (mapcar #'trip-destination trips) #'string<))))
+         (expect (equal '() (vb::trips-for-passenger-today "ZZ"))))
+       ;; no sheet covers today
+       (let ((vb::*weeks* '("Feb 30-Feb 31")))
+         (expect (equal '() (vb::trips-for-passenger-today "BW")))))))
 
-  (testing "return-passenger-trips-today"
-    ;; The return leg has its own passengers: DM drives the DGH home although
-    ;; BW drove it out, and CG only comes back.  Everyone on the return
-    ;; counts, driving or riding -- BW, riding home, was missed on 2026-11-18
-    ;; when only the return's driver was looked up.
-    (let* ((day-str (bn:format-booking-day (bn:today)))
-           (sheet (make-test-sheet
-                   (make-block (format nil "~a           ~a" day-str day-str)
-                               '(:dgh "SHMS")
-                               '(:dgh ("8:35 am" "12 pm"))
-                               '(:dgh (("BW" "DM") ("DM" "BW" "CG")))))))
-      (call-with-mock-read-sheet
-       sheet
-       (lambda ()
-         (let ((vb::*weeks* '("Jan 1-Dec 31")))
-           (dolist (initial '("dm" "BW" "CG"))
-             (let ((trips (vb::trips-for-return-passenger-today initial)))
-               (ok (= 1 (length trips)) initial)
-               (ok (string= "SHMS" (trip-destination (first trips))))))
-           (ok (equal '() (vb::trips-for-return-passenger-today "ZZ")))
-           ;; CG only comes back, so has no departure to be reminded of
-           (ok (equal '() (vb::trips-for-passenger-today "CG")))
-           ;; trips already read are filtered as they are, without a read
-           (let ((trips (vb::todays-trips)))
-             (with-mocked-functions ((vb:read-sheet
-                                      (lambda (sheet-name)
-                                        (error "read ~a again" sheet-name))))
-               (ok (= 1 (length (vb::trips-for-passenger-today "BW" trips))))
-               (ok (= 1 (length (vb::trips-for-return-passenger-today "CG" trips))))
-               (ok (equal '() (vb::trips-for-return-passenger-today "BW" '()))))))))))
+  ;; return-passenger-trips-today
+  ;; The return leg has its own passengers: DM drives the DGH home although
+  ;; BW drove it out, and CG only comes back.  Everyone on the return
+  ;; counts, driving or riding -- BW, riding home, was missed on 2026-11-18
+  ;; when only the return's driver was looked up.
+  (let* ((day-str (bn:format-booking-day (bn:today)))
+         (sheet (make-test-sheet
+                 (make-block (format nil "~a           ~a" day-str day-str)
+                             '(:dgh "SHMS")
+                             '(:dgh ("8:35 am" "12 pm"))
+                             '(:dgh (("BW" "DM") ("DM" "BW" "CG")))))))
+    (call-with-mock-read-sheet
+     sheet
+     (lambda ()
+       (let ((vb::*weeks* '("Jan 1-Dec 31")))
+         (dolist (initial '("dm" "BW" "CG"))
+           (let ((trips (vb::trips-for-return-passenger-today initial)))
+             (expect (= 1 (length trips)) initial)
+             (expect (string= "SHMS" (trip-destination (first trips))))))
+         (expect (equal '() (vb::trips-for-return-passenger-today "ZZ")))
+         ;; CG only comes back, so has no departure to be reminded of
+         (expect (equal '() (vb::trips-for-passenger-today "CG")))
+         ;; trips already read are filtered as they are, without a read
+         (let ((trips (vb::todays-trips)))
+           (with-mocked-functions ((vb:read-sheet
+                                    (lambda (sheet-name)
+                                      (error "read ~a again" sheet-name))))
+             (expect (= 1 (length (vb::trips-for-passenger-today "BW" trips))))
+             (expect (= 1 (length (vb::trips-for-return-passenger-today "CG" trips))))
+             (expect (equal '() (vb::trips-for-return-passenger-today "BW" '())))))))))
 
-  (testing "return-universal-time"
-    (multiple-value-bind (s m h) (decode-universal-time
-                                  (vb::trip-return-universal-time (make-trip :return-time "12 pm")))
-      (ok (= 0 s))
-      (ok (= 0 m))
-      (ok (= 12 h)))
-    ;; a cell marked by hand is still read: CG drove this return on
-    ;; 2026-11-18 and was not reminded of it
-    (multiple-value-bind (s m h) (decode-universal-time
-                                  (vb::trip-return-universal-time (make-trip :return-time "*12:30 pm")))
-      (ok (= 0 s))
-      (ok (= 30 m))
-      (ok (= 12 h)))
-    (ng (vb::trip-return-universal-time (make-trip :return-time "")))
-    (ng (vb::trip-return-universal-time (make-trip :departure "8:35 am"))))
+  ;; return-universal-time
+  (multiple-value-bind (s m h) (decode-universal-time
+                                (vb::trip-return-universal-time (make-trip :return-time "12 pm")))
+    (expect (= 0 s))
+    (expect (= 0 m))
+    (expect (= 12 h)))
+  ;; a cell marked by hand is still read: CG drove this return on
+  ;; 2026-11-18 and was not reminded of it
+  (multiple-value-bind (s m h) (decode-universal-time
+                                (vb::trip-return-universal-time (make-trip :return-time "*12:30 pm")))
+    (expect (= 0 s))
+    (expect (= 30 m))
+    (expect (= 12 h)))
+  (expect (not (vb::trip-return-universal-time (make-trip :return-time ""))))
+  (expect (not (vb::trip-return-universal-time (make-trip :departure "8:35 am"))))
 
-  (testing "sheet-clock"
-    (loop for (cell minutes) in '(("8:35 am" 515) ("12 pm" 720) ("4:55" 1015)
-                                  ("*12:30 pm" 750) ("12:30 pm*" 750) ("~4:55pm" 1015)
-                                  ("**9:35 AM**" 575) ("8:35 am - 9 am" 515)
-                                  ("approx. 9am" 540) ("noon" 720)
-                                  ;; the 24-hour clock without a colon, which
-                                  ;; left the CHEVY's legs unreminded (Nov 30, Dec 7)
-                                  ("1730" 1050) ("1725" 1045) ("*1730" 1050)
-                                  ("1730*" 1050) ("approx. 0830" 510) ("17:30" 1050))
-          do (ok (eql minutes (vb::sheet-clock cell)) cell))
-    ;; no time of day in the cell, or only a bare number of up to three digits
-    (dolist (cell '(nil "" "TBD" "after class" "2 cars" "*" "830" "83p" "17305"))
-      (ng (vb::sheet-clock cell) (prin1-to-string cell)))
-    ;; a trip's window reads its marked cells too
-    (ok (equal '(515 750)
-               (multiple-value-list
-                (vb::trip-window (make-trip :departure "8:35 am" :return-time "*12:30 pm"))))))
+  ;; sheet-clock
+  (loop for (cell minutes) in '(("8:35 am" 515) ("12 pm" 720) ("4:55" 1015)
+                                ("*12:30 pm" 750) ("12:30 pm*" 750) ("~4:55pm" 1015)
+                                ("**9:35 AM**" 575) ("8:35 am - 9 am" 515)
+                                ("approx. 9am" 540) ("noon" 720)
+                                ;; the 24-hour clock without a colon, which
+                                ;; left the CHEVY's legs unreminded (Nov 30, Dec 7)
+                                ("1730" 1050) ("1725" 1045) ("*1730" 1050)
+                                ("1730*" 1050) ("approx. 0830" 510) ("17:30" 1050))
+        do (expect (eql minutes (vb::sheet-clock cell)) cell))
+  ;; no time of day in the cell, or only a bare number of up to three digits
+  (dolist (cell '(nil "" "TBD" "after class" "2 cars" "*" "830" "83p" "17305"))
+    (expect (not (vb::sheet-clock cell)) (prin1-to-string cell)))
+  ;; a trip's window reads its marked cells too
+  (expect (equal '(515 750)
+                 (multiple-value-list
+                  (vb::trip-window (make-trip :departure "8:35 am" :return-time "*12:30 pm")))))
 
-  (testing "a return without am or pm is read after its departure"
-    ;; The CHEVY's "83p" to "1130" of Nov 28: back at 11:30 pm, not 11:30 am.
-    ;; A return is put in the evening only when the morning would bring it
-    ;; back at or before it leaves and the evening after.
-    (loop for (dep ret minutes) in '(("8:30 pm" "1130" 1410) ("8:30 pm" "11:30" 1410)
-                                     ("4:55" "9:30" 1290) ("10 am" "10" 1320)
-                                     ("10 am" "11:30" 690) ("8:30 pm" "11:30 am" 690)
-                                     ("8:30 pm" "0130" 90) ("11 pm" "9:00" 540)
-                                     ("8:30 pm" "12:30" 750) ("TBD" "9:30" 570)
-                                     ("8:30 pm" "*11:30" 1410))
-          do (ok (eql minutes (vb::sheet-clock ret dep))
-                 (format nil "~s back from ~s reads as ~a" ret dep minutes)))
-    ;; the clash window and the return's reminder read it so
-    (let ((trip (make-trip :departure "8:30 pm" :return-time "1130")))
-      (ok (equal '(1230 1410) (multiple-value-list (vb::trip-window trip))))
-      (let ((leaves (local-time:universal-to-timestamp
-                     (vb::trip-return-universal-time trip))))
-        (ok (= 23 (local-time:timestamp-hour leaves)))
-        (ok (= 30 (local-time:timestamp-minute leaves))))))
+  ;; a return without am or pm is read after its departure
+  ;; The CHEVY's "83p" to "1130" of Nov 28: back at 11:30 pm, not 11:30 am.
+  ;; A return is put in the evening only when the morning would bring it
+  ;; back at or before it leaves and the evening after.
+  (loop for (dep ret minutes) in '(("8:30 pm" "1130" 1410) ("8:30 pm" "11:30" 1410)
+                                   ("4:55" "9:30" 1290) ("10 am" "10" 1320)
+                                   ("10 am" "11:30" 690) ("8:30 pm" "11:30 am" 690)
+                                   ("8:30 pm" "0130" 90) ("11 pm" "9:00" 540)
+                                   ("8:30 pm" "12:30" 750) ("TBD" "9:30" 570)
+                                   ("8:30 pm" "*11:30" 1410))
+        do (expect (eql minutes (vb::sheet-clock ret dep))
+                   (format nil "~s back from ~s reads as ~a" ret dep minutes)))
+  ;; the clash window and the return's reminder read it so
+  (let ((trip (make-trip :departure "8:30 pm" :return-time "1130")))
+    (expect (equal '(1230 1410) (multiple-value-list (vb::trip-window trip))))
+    (let ((leaves (local-time:universal-to-timestamp
+                   (vb::trip-return-universal-time trip))))
+      (expect (= 23 (local-time:timestamp-hour leaves)))
+      (expect (= 30 (local-time:timestamp-minute leaves)))))
 
-  (testing "remind-departure-wording"
-    (ok (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and DM, CG are passengers."
-                 (vb:remind-departure (make-trip :vehicle :dgh :destination "SHMS"
-                                                 :departure "8:35 am"
-                                                 :dep-passengers '("BW" "DM" "CG")))))
-    (ok (string= "BW is the driver of a personal vehicle for a trip to SHMS departing at 8:35 am and DM is a passenger."
-                 (vb:remind-departure (make-trip :vehicle :personal :destination "SHMS"
-                                                 :departure "8:35 am"
-                                                 :dep-passengers '("BW" "DM")))))
-    (ok (string= "BW is the driver for a trip to SHMS departing at 8:35 am with no other passengers."
-                 (vb:remind-departure (make-trip :destination "SHMS" :departure "8:35 am"
-                                                 :dep-passengers '("BW"))))))
+  ;; remind-departure-wording
+  (expect (string= "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and DM, CG are passengers."
+                   (vb:remind-departure (make-trip :vehicle :dgh :destination "SHMS"
+                                                   :departure "8:35 am"
+                                                   :dep-passengers '("BW" "DM" "CG")))))
+  (expect (string= "BW is the driver of a personal vehicle for a trip to SHMS departing at 8:35 am and DM is a passenger."
+                   (vb:remind-departure (make-trip :vehicle :personal :destination "SHMS"
+                                                   :departure "8:35 am"
+                                                   :dep-passengers '("BW" "DM")))))
+  (expect (string= "BW is the driver for a trip to SHMS departing at 8:35 am with no other passengers."
+                   (vb:remind-departure (make-trip :destination "SHMS" :departure "8:35 am"
+                                                   :dep-passengers '("BW")))))
 
-  (testing "remind-return-wording"
-    (ok (string= "BW is the driver for the return from SHMS at 12 pm with no other passengers."
-                 (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
-                                              :ret-passengers '("BW")))))
-    (ok (string= "BW is the driver for the return from SHMS at 12 pm and DM is a passenger."
-                 (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
-                                              :ret-passengers '("BW" "DM")))))
-    (ok (string= "BW is the driver for the return from SHMS at 12 pm and DM, CG are passengers."
-                 (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
-                                              :ret-passengers '("BW" "DM" "CG")))))
-    ;; a trip that knows its vehicle names it
-    (ok (string= "BW is the driver of the LGH for the return from SHMS at 12 pm and DM is a passenger."
-                 (vb:remind-return (make-trip :vehicle :lgh :destination "SHMS"
-                                              :return-time "12 pm"
-                                              :ret-passengers '("BW" "DM"))))))
+  ;; remind-return-wording
+  (expect (string= "BW is the driver for the return from SHMS at 12 pm with no other passengers."
+                   (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
+                                                :ret-passengers '("BW")))))
+  (expect (string= "BW is the driver for the return from SHMS at 12 pm and DM is a passenger."
+                   (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
+                                                :ret-passengers '("BW" "DM")))))
+  (expect (string= "BW is the driver for the return from SHMS at 12 pm and DM, CG are passengers."
+                   (vb:remind-return (make-trip :destination "SHMS" :return-time "12 pm"
+                                                :ret-passengers '("BW" "DM" "CG")))))
+  ;; a trip that knows its vehicle names it
+  (expect (string= "BW is the driver of the LGH for the return from SHMS at 12 pm and DM is a passenger."
+                   (vb:remind-return (make-trip :vehicle :lgh :destination "SHMS"
+                                                :return-time "12 pm"
+                                                :ret-passengers '("BW" "DM")))))
 
-  (testing "remind-change-wording"
-    (flet ((departure (&rest passengers)
-             (make-trip :vehicle :dgh :destination "SHMS" :departure "8:35 am"
-                        :dep-passengers passengers))
-           (return-leg (&rest passengers)
-             (make-trip :vehicle :lgh :destination "SHMS" :return-time "12 pm"
-                        :ret-passengers passengers)))
-      ;; the same people with the same driver: no alert, whatever the order
-      ;; after the driver or the case of the initials
-      (ng (vb:remind-change (departure "BW" "DM" "CG") (departure "BW" "DM" "CG") :departure))
-      (ng (vb:remind-change (departure "BW" "DM" "CG") (departure "bw" "CG" "dm") :departure))
-      ;; the departure's passengers are compared, not the return's
-      (ng (vb:remind-change (departure "BW") (make-trip :dep-passengers '("BW")
-                                                       :ret-passengers '("DM"))
-                            :departure))
-      ;; added and removed, then the leg as it reads now
-      (ok (string= "Passengers changed since your reminder: GG added; DM removed. BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and CG, GG are passengers."
-                   (vb:remind-change (departure "BW" "DM" "CG") (departure "BW" "CG" "GG")
-                                     :departure)))
-      (ok (string= "Passengers changed since your reminder: GG, JC added. BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and GG, JC are passengers."
-                   (vb:remind-change (departure "BW") (departure "BW" "GG" "JC") :departure)))
-      ;; the same people with another driver
-      (ok (string= "Passengers changed since your reminder: DM drives instead of BW. DM is the driver of the LGH for the return from SHMS at 12 pm and BW is a passenger."
-                   (vb:remind-change (return-leg "BW" "DM") (return-leg "DM" "BW") :return)))
-      ;; the driver taken off
-      (ok (string= "Passengers changed since your reminder: BW removed; DM drives instead of BW. DM is the driver of the LGH for the return from SHMS at 12 pm with no other passengers."
-                   (vb:remind-change (return-leg "BW" "DM") (return-leg "DM") :return)))
-      ;; nobody left: the leg as it was reminded, whatever is left of its cells
-      (ok (string= "Passengers changed since your reminder: BW, DM removed. Nobody is on the trip in the DGH to SHMS departing at 8:35 am now."
-                   (vb:remind-change (departure "BW" "DM") (make-trip :vehicle :dgh) :departure)))
-      (ok (string= "Passengers changed since your reminder: BW removed. Nobody is on the return in the LGH from SHMS at 12 pm now."
-                   (vb:remind-change (return-leg "BW") (make-trip :vehicle :lgh) :return)))))
+  ;; remind-change-wording
+  (flet ((departure (&rest passengers)
+           (make-trip :vehicle :dgh :destination "SHMS" :departure "8:35 am"
+                      :dep-passengers passengers))
+         (return-leg (&rest passengers)
+           (make-trip :vehicle :lgh :destination "SHMS" :return-time "12 pm"
+                      :ret-passengers passengers)))
+    ;; the same people with the same driver: no alert, whatever the order
+    ;; after the driver or the case of the initials
+    (expect (not (vb:remind-change (departure "BW" "DM" "CG") (departure "BW" "DM" "CG") :departure)))
+    (expect (not (vb:remind-change (departure "BW" "DM" "CG") (departure "bw" "CG" "dm") :departure)))
+    ;; the departure's passengers are compared, not the return's
+    (expect (not (vb:remind-change (departure "BW") (make-trip :dep-passengers '("BW")
+                                                              :ret-passengers '("DM"))
+                                   :departure)))
+    ;; added and removed, then the leg as it reads now
+    (expect (string= "Passengers changed since your reminder: GG added; DM removed. BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and CG, GG are passengers."
+                     (vb:remind-change (departure "BW" "DM" "CG") (departure "BW" "CG" "GG")
+                                       :departure)))
+    (expect (string= "Passengers changed since your reminder: GG, JC added. BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and GG, JC are passengers."
+                     (vb:remind-change (departure "BW") (departure "BW" "GG" "JC") :departure)))
+    ;; the same people with another driver
+    (expect (string= "Passengers changed since your reminder: DM drives instead of BW. DM is the driver of the LGH for the return from SHMS at 12 pm and BW is a passenger."
+                     (vb:remind-change (return-leg "BW" "DM") (return-leg "DM" "BW") :return)))
+    ;; the driver taken off
+    (expect (string= "Passengers changed since your reminder: BW removed; DM drives instead of BW. DM is the driver of the LGH for the return from SHMS at 12 pm with no other passengers."
+                     (vb:remind-change (return-leg "BW" "DM") (return-leg "DM") :return)))
+    ;; nobody left: the leg as it was reminded, whatever is left of its cells
+    (expect (string= "Passengers changed since your reminder: BW, DM removed. Nobody is on the trip in the DGH to SHMS departing at 8:35 am now."
+                     (vb:remind-change (departure "BW" "DM") (make-trip :vehicle :dgh) :departure)))
+    (expect (string= "Passengers changed since your reminder: BW removed. Nobody is on the return in the LGH from SHMS at 12 pm now."
+                     (vb:remind-change (return-leg "BW") (make-trip :vehicle :lgh) :return))))
 
-  (testing "vehicle-phrase-wording"
-    (ok (string= "the DGH" (vb::vehicle-phrase :dgh)))
-    (ok (string= "the LGH" (vb::vehicle-phrase :lgh)))
-    (ok (string= "the Chevy" (vb::vehicle-phrase :chevy)))
-    (ok (string= "a personal vehicle" (vb::vehicle-phrase :personal)))
-    (ng (vb::vehicle-phrase nil)))
+  ;; vehicle-phrase-wording
+  (expect (string= "the DGH" (vb::vehicle-phrase :dgh)))
+  (expect (string= "the LGH" (vb::vehicle-phrase :lgh)))
+  (expect (string= "the Chevy" (vb::vehicle-phrase :chevy)))
+  (expect (string= "a personal vehicle" (vb::vehicle-phrase :personal)))
+  (expect (not (vb::vehicle-phrase nil)))
 
-  (testing "current-year-key"
-    (let ((year (nth-value 5 (decode-universal-time (get-universal-time)))))
-      (ok (= (+ (* year 10000) 422)
-             (vb::current-year-date-key (bn:parse-day "April 22 2030"))))
-      (ok (= (+ (* year 10000) 101)
-             (vb::current-year-date-key (bn:parse-day "January 1 1999")))))))
+  ;; current-year-key
+  (let ((year (nth-value 5 (decode-universal-time (get-universal-time)))))
+    (expect (= (+ (* year 10000) 422)
+               (vb::current-year-date-key (bn:parse-day "April 22 2030"))))
+    (expect (= (+ (* year 10000) 101)
+               (vb::current-year-date-key (bn:parse-day "January 1 1999"))))))
+
+;;; --- Properties ---
+
+(defexperiment the-bots-times-are-read-back
+    (:suite van-booking
+     :factors ((hour from 0 to 23))
+     :claim "every minute of the day, written as the bot writes a time, is read back from the sheet as that minute")
+  (expect (null (loop for minute below 60
+                      unless (eql (+ (* 60 hour) minute)
+                                  (vb::sheet-clock (bn:format-time-12h hour minute)))
+                        collect (bn:format-time-12h hour minute)))
+          "no time read as another"))

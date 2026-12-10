@@ -6,7 +6,7 @@
   (:import-from #:bordeaux-threads)
   (:import-from #:cl-ppcre)
   (:import-from #:flexi-streams)
-  (:import-from #:rove #:deftest #:ok #:signals #:testing)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-signals)
   (:import-from #:usocket)
   (:import-from #:bhw/http #:*deadline* #:http-request)
   (:documentation
@@ -14,6 +14,8 @@
 a server on localhost, and the deadline."))
 
 (in-package #:bhw/tests/http)
+
+(defsuite http)
 
 (defun response (status body &rest header-lines)
   "The octets of an HTTP/1.1 response with STATUS (\"200 OK\"), HEADER-LINES
@@ -75,7 +77,7 @@ list, and the head and body of the request the server received."
            (values values head body))
       (usocket:socket-close listener))))
 
-(deftest a-get
+(deftest a-get (:suite http)
   (multiple-value-bind (values head)
       (call-with-server (response "200 OK" "{\"a\":\"Marín\"}"
                                   "Content-Type: application/json")
@@ -83,14 +85,14 @@ list, and the head and body of the request the server received."
                           (http-request url :parameters '(("sheet" . "Apr 20-26")
                                                           ("who" . "Marín")))))
     (destructuring-bind (body status headers) values
-      (testing "sends its parameters in the query, as UTF-8, a space as %20"
-        (ok (eql 0 (search "GET /exec?sheet=Apr%2020-26&who=Mar%C3%ADn HTTP/1.1" head))))
-      (testing "decodes the reply as UTF-8, whatever its type"
-        (ok (string= "{\"a\":\"Marín\"}" body))
-        (ok (eql 200 status))
-        (ok (string= "application/json" (cdr (assoc :content-type headers))))))))
+      ;; sends its parameters in the query, as UTF-8, a space as %20
+      (expect (eql 0 (search "GET /exec?sheet=Apr%2020-26&who=Mar%C3%ADn HTTP/1.1" head)))
+      ;; decodes the reply as UTF-8, whatever its type
+      (expect (string= "{\"a\":\"Marín\"}" body))
+      (expect (eql 200 status))
+      (expect (string= "application/json" (cdr (assoc :content-type headers)))))))
 
-(deftest a-post
+(deftest a-post (:suite http)
   (multiple-value-bind (values head body)
       (call-with-server (response "200 OK" "{\"ok\":true}")
                         (lambda (url)
@@ -98,42 +100,42 @@ list, and the head and body of the request the server received."
                                             :content "{\"text\":\"Marín\"}"
                                             :content-type "application/json"
                                             :headers '(("Authorization" . "Bearer x")))))
-    (ok (string= "{\"ok\":true}" (first values)))
-    (ok (eql 0 (search "POST /exec HTTP/1.1" head)))
-    (testing "sends its content as UTF-8, with its type and further headers"
-      (ok (string= "{\"text\":\"Marín\"}" body))
-      (ok (search (format nil "~C~CContent-Length: 17~C~C" #\Return #\Linefeed #\Return #\Linefeed)
-                  head))
-      (ok (search "Content-Type: application/json" head))
-      (ok (search "Authorization: Bearer x" head)))))
+    (expect (string= "{\"ok\":true}" (first values)))
+    (expect (eql 0 (search "POST /exec HTTP/1.1" head)))
+    ;; sends its content as UTF-8, with its type and further headers
+    (expect (string= "{\"text\":\"Marín\"}" body))
+    (expect (search (format nil "~C~CContent-Length: 17~C~C" #\Return #\Linefeed #\Return #\Linefeed)
+                    head))
+    (expect (search "Content-Type: application/json" head))
+    (expect (search "Authorization: Bearer x" head))))
 
-(deftest a-reply-not-followed
-  (testing "a redirect is the reply when REDIRECT is NIL"
-    (destructuring-bind (body status headers)
-        (call-with-server (response "302 Found" "" "Location: https://example.invalid/r")
-                          (lambda (url)
-                            (http-request url :method :post :content "{}"
-                                              :content-type "application/json"
-                                              :redirect nil)))
-      (ok (string= "" body))
-      (ok (eql 302 status))
-      (ok (string= "https://example.invalid/r" (cdr (assoc :location headers))))))
-  (testing "a status of 400 or more is an error"
-    (call-with-server (response "404 Not Found" "no")
-                      (lambda (url)
-                        (ok (signals (http-request url) 'error))))))
+(deftest a-reply-not-followed (:suite http)
+  ;; a redirect is the reply when REDIRECT is NIL
+  (destructuring-bind (body status headers)
+      (call-with-server (response "302 Found" "" "Location: https://example.invalid/r")
+                        (lambda (url)
+                          (http-request url :method :post :content "{}"
+                                            :content-type "application/json"
+                                            :redirect nil)))
+    (expect (string= "" body))
+    (expect (eql 302 status))
+    (expect (string= "https://example.invalid/r" (cdr (assoc :location headers)))))
+  ;; a status of 400 or more is an error
+  (call-with-server (response "404 Not Found" "no")
+                    (lambda (url)
+                      (expect-signals error (http-request url)))))
 
-(deftest the-deadline
+(deftest the-deadline (:suite http)
   ;; A peer that accepts the connection and never answers: the TLS handshake
   ;; waits for a reply that does not come.
   (let ((listener (usocket:socket-listen "127.0.0.1" 0 :reuse-address t))
         (start (get-internal-real-time)))
     (unwind-protect
          (let ((*deadline* 1))
-           (ok (signals (http-request (format nil "https://127.0.0.1:~D/"
-                                              (usocket:get-local-port listener)))
-                        'error))
-           (ok (< (/ (- (get-internal-real-time) start) internal-time-units-per-second)
-                  5)
-               "it ends the request at its deadline"))
+           (expect-signals error
+                           (http-request (format nil "https://127.0.0.1:~D/"
+                                                 (usocket:get-local-port listener))))
+           (expect (< (/ (- (get-internal-real-time) start) internal-time-units-per-second)
+                      5)
+                   "it ends the request at its deadline"))
       (usocket:socket-close listener))))
