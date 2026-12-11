@@ -34,7 +34,7 @@
 (define-public sbcl-graph-db
   (package
     (name "sbcl-graph-db")
-    (version "5.3.0")
+    (version "5.3.1")
     (source
      (origin
        (method git-fetch)
@@ -43,7 +43,7 @@
              (commit (string-append "v" version))))
        (file-name (git-file-name "cl-graph-db" version))
        (sha256
-        (base32 "02dan25b0wz8vi1pxbhzs8z9y8f74yisx8qmhlc8l8331206p7qd"))))
+        (base32 "1147zbsijxvy6485aixrwwdv66yb1gz46w0yw2ln3x5n04cq01yw"))))
     (build-system asdf-build-system/sbcl)
     (arguments
      ;; The engine and its replication transport only.  The full

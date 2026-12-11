@@ -45,10 +45,7 @@ checkout) simply has no bible, and OPEN-DATABASE returns NIL there."))
   "The open bible store, or NIL before OPEN-DATABASE or without a store.")
 
 ;;; Schema.  OPEN-GRAPH and MAKE-GRAPH attach the types declared for the
-;;; store named :BIBLE.  A verse is found by its UNIQUE-ID through
-;;; +BIBLE-UID-TO-ID+, not a unique constraint: the store is read-only, and
-;;; LOAD-TABLES reads every verse anyway, where rebuilding a constraint's
-;;; index at each open (BHW/STORE:OPEN-STORE) would take as long again.
+;;; store named :BIBLE.  A verse is found by its UNIQUE-ID, a :UNIQUE slot.
 
 (graph-db:def-vertex bible-metadata ()
   ((book-numbers :accessor book-numbers-of)
@@ -57,7 +54,7 @@ checkout) simply has no bible, and OPEN-DATABASE returns NIL there."))
   :bible)
 
 (graph-db:def-vertex bible ()
-  ((unique-id        :accessor unique-id-of        :type fixnum)
+  ((unique-id        :accessor unique-id-of        :type fixnum :unique t)
    (heading          :accessor heading-of          :type cons)
    (text             :accessor text-of             :type string)
    (cross-references :accessor cross-references-of :type (or string null))
@@ -81,9 +78,6 @@ checkout) simply has no bible, and OPEN-DATABASE returns NIL there."))
 (defparameter +bible-uid-to-heading+ (make-hash-table :test 'eql)
   "Maps bible unique IDs to heading alists.")
 
-(defparameter +bible-uid-to-id+ (make-hash-table :test 'eql)
-  "Maps bible unique IDs to the ids of their vertices in the store.")
-
 (defvar *bible-obj-cache* (make-hash-table :test 'eql :size 40000)
   "UID -> BIBLE vertex, memoized by BIBLE-OBJ-WITH-ID.  Safe because the store
 is read-only at runtime; CLOSE-DATABASE empties it.")
@@ -97,7 +91,6 @@ alist, as three values."
   "Fill the lookup tables from *DATABASE* in one pass over its BIBLE vertices."
   (let ((heading-to-uid (make-hash-table :test 'equalp :size 40000))
         (uid-to-heading (make-hash-table :test 'eql :size 40000))
-        (uid-to-id (make-hash-table :test 'eql :size 40000))
         (metadata (first (graph-db:map-vertices #'identity *database*
                                                 :vertex-type 'bible-metadata
                                                 :collect-p t))))
@@ -105,8 +98,6 @@ alist, as three values."
      (lambda (v)
        (let ((heading (heading-of v))
              (uid (unique-id-of v)))
-         (when uid
-           (setf (gethash uid uid-to-id) (graph-db:id v)))
          (when (and heading uid)
            (setf (gethash (multiple-value-list (heading-numbers heading))
                           heading-to-uid)
@@ -118,8 +109,7 @@ alist, as three values."
           +bible-chapter-url-alist+ (and metadata (chapter-urls-of metadata))
           +bible-book-url-alist+ (and metadata (book-urls-of metadata))
           +bible-heading-to-uid+ heading-to-uid
-          +bible-uid-to-heading+ uid-to-heading
-          +bible-uid-to-id+ uid-to-id)))
+          +bible-uid-to-heading+ uid-to-heading)))
 
 (defun open-database ()
   "Open the bible store and fill the lookup tables from it.  Returns the
@@ -140,7 +130,8 @@ store, or NIL when there is none at *STORE-PATH*."
 (defun bible-obj-with-id (bible-uid)
   "Return the BIBLE vertex whose UNIQUE-ID is BIBLE-UID, or NIL."
   (or (gethash bible-uid *bible-obj-cache*)
-      (let* ((id (gethash bible-uid +bible-uid-to-id+))
-             (vertex (and id (graph-db:lookup-vertex id :graph *database*))))
+      (let ((vertex (and *database*
+                         (graph-db:unique-lookup *database* 'bible 'unique-id
+                                                 bible-uid))))
         (when vertex
           (setf (gethash bible-uid *bible-obj-cache*) vertex)))))

@@ -59,11 +59,9 @@ from `$SSL_CERT_FILE`, else `$SSL_CERT_DIR`. `store.lisp` is the
 graph-db plumbing the stores share (one system directory per process). A
 vertex is found by its key through a unique constraint, read with
 `graph-db:unique-lookup`: a `:unique` slot, or `def-unique` for a key of two
-slots or more (graph-db 5.3.0 still cannot read a one-slot `def-unique`).
-`open-store` rebuilds their indexes, as graph-db's open builds no `:unique`
-missing from a store's `unique-indexes.dat` (one added later, or dropped by
-a rollback's older build); that reads the whole store, so the read-only
-bible keeps its own table of verse ids instead. Pages
+slots or more. graph-db's open builds the index of a constraint the store
+lacks (one declared later, or dropped by a rollback's older build) from the
+vertices stored, once. Pages
 run no script of the site's own (CLOG's own runtime aside): the colour theme
 is a cookie set by POST /theme (`site/layout`), and the index's slideshow and
 greeting are CSS.

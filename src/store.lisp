@@ -24,8 +24,9 @@ stores a process opens; graph-db keeps exactly one per image.
 
 A vertex is found by its key through a unique constraint: a :UNIQUE slot,
 or GRAPH-DB:DEF-UNIQUE for a key of several slots, read with
-GRAPH-DB:UNIQUE-LOOKUP.  (graph-db 5.3.0 still cannot read a DEF-UNIQUE of
-one slot.)  OPEN-STORE rebuilds the constraints' indexes; see there why."))
+GRAPH-DB:UNIQUE-LOOKUP.  Opening a store builds the index of a constraint
+it has none of, from the vertices stored: one declared since the store was
+written, or one that an older build, declaring none, dropped from it."))
 
 (in-package #:bhw/store)
 
@@ -61,15 +62,6 @@ graph-db cannot tell from a crash: only the application's process opens
 it.  An open that fails while recovering leaves the marker, so the next
 one recovers again.
 
-The indexes of the store's unique constraints are then rebuilt from its
-vertices.  OPEN-GRAPH reopens those its unique-indexes.dat names and builds
-no :UNIQUE slot it does not: one added since the store was written, or one
-that a build without it dropped from that file when it opened the store (a
-rollback).  Such a constraint would find none of the vertices already
-stored and let their keys be taken again.  The rebuild reads every vertex
-of a store with a constraint: some 3 s for the bible's 37,199 verses,
-which is why the bible has none.
-
 A new store starts with INITIAL-SIZE bytes for each of its heap and index
 regions, rather than graph-db's 1000 MB, and grows on demand.  Stores are
 opened without graph-db's buffer pool, a vertex pre-allocator for write-heavy
@@ -77,11 +69,9 @@ loads that costs ~130 MB and starts a thread that outlives CLOSE-GRAPH."
   (setf graph-db:*system-directory*
         (namestring (ensure-directories-exist (system-directory))))
   (cond ((store-exists-p location)
-         (let ((graph (graph-db:open-graph name location
-                                           :buffer-pool-p nil
-                                           :if-not-closed :recover)))
-           (graph-db:regenerate-unique-indexes graph)
-           graph))
+         (graph-db:open-graph name location
+                              :buffer-pool-p nil
+                              :if-not-closed :recover))
         (t
          (ensure-directories-exist location)
          (graph-db:make-graph name location
