@@ -15,7 +15,7 @@
                 #:booking-request-ret-time #:booking-request-vehicle
                 #:booking-request-missing #:booking-request-understood
                 #:booking-incomplete
-                #:today #:monday-index #:parse-day #:parse-clock #:month-number
+                #:*now* #:today #:monday-index #:parse-day #:parse-clock #:month-number
                 #:format-time-12h #:format-booking-day #:*month-names*)
   (:local-nicknames (#:acl2 #:bhw/acl2))
   (:export
@@ -1387,15 +1387,34 @@ year like the ranges in *WEEKS*, or NIL when it does not read as a day."
                  (when (and ws we (<= ws end-key) (>= we start-key))
                    (list name)))))
 
+(defun short-date (day)
+  "DAY, a LOCAL-TIME timestamp, as \"Mon Apr 20\"."
+  (format nil "~a ~a ~D"
+          (subseq (aref local-time:+day-names+ (local-time:timestamp-day-of-week day)) 0 3)
+          (subseq (nth (1- (local-time:timestamp-month day)) *month-names*) 0 3)
+          (local-time:timestamp-day day)))
+
 (defun format-short-date (day-str)
   "Reformat a TRIP-DAY string like \"Monday April 20\" as \"Mon Apr 20\".
    Falls back to DAY-STR unchanged if it does not read as a day."
   (let ((day (parse-day day-str)))
+    (if day (short-date day) day-str)))
+
+(defun relative-day (key)
+  "\"Today\" or \"Tomorrow\" for KEY, a day's CURRENT-YEAR-DATE-KEY (as
+TRIP-DATE-KEY's are), or NIL for another day."
+  (let ((today (today)))
+    (cond ((eql key (current-year-date-key today)) "Today")
+          ((eql key (current-year-date-key (local-time:timestamp+ today 1 :day)))
+           "Tomorrow"))))
+
+(defun day-label (day-str)
+  "The heading of DAY-STR, a TRIP-DAY, in a schedule list: \"Tue Apr 21\", or
+\"Today · Tue Apr 21\" and \"Tomorrow · Wed Apr 22\"; DAY-STR as it is when
+it does not read as a day."
+  (let ((day (parse-day day-str)))
     (if day
-        (format nil "~a ~a ~D"
-                (subseq (aref local-time:+day-names+ (local-time:timestamp-day-of-week day)) 0 3)
-                (subseq (nth (1- (local-time:timestamp-month day)) *month-names*) 0 3)
-                (local-time:timestamp-day day))
+        (format nil "~@[~a · ~]~a" (relative-day (date-key day)) (short-date day))
         day-str)))
 
 (defun vehicle-priority (vehicle)
@@ -1413,45 +1432,115 @@ year like the ranges in *WEEKS*, or NIL when it does not read as a day."
   (or (non-blank-p (trip-destination trip))
       (non-blank-p (trip-departure trip))))
 
-(defun format-schedule-list (trips)
+(defun plain-clock (cell)
+  "Minutes since midnight for CELL, a time cell of the sheet, when it is a
+time of day as a whole and not one that could be the morning or the evening
+\(PARSE-CLOCK: \"9:30\"), or NIL.  Such a time is shown the list's way; any
+other cell is shown as written, marks and notes and all (\"*12:30 pm\",
+\"after reception\")."
+  (multiple-value-bind (minutes either) (parse-clock cell)
+    (and minutes (not either) minutes)))
+
+(defun clock-parts (minutes)
+  "MINUTES since midnight as two strings, the clock and the half of the day:
+\"8:35\" and \"am\", or \"8\" and \"am\" on the hour."
+  (multiple-value-bind (hour minute) (floor (mod minutes 1440) 60)
+    (values (format nil "~D~:[~;:~2,'0D~]"
+                    (if (zerop (mod hour 12)) 12 (mod hour 12)) (plusp minute) minute)
+            (if (< hour 12) "am" "pm"))))
+
+(defun clock-text (cell)
+  "CELL, a time cell of the sheet, as a schedule list shows it: a plain time
+of day (PLAIN-CLOCK) as \"8:35 am\" or \"11 am\", anything else as written."
+  (let ((minutes (plain-clock cell)))
+    (if minutes
+        (multiple-value-bind (clock half) (clock-parts minutes)
+          (format nil "~a ~a" clock half))
+        cell)))
+
+(defun trip-times (trip)
+  "TRIP's times as a schedule list shows them (CLOCK-TEXT): \"8:35–10:30 am\"
+when both are plain times of day (PLAIN-CLOCK) in the same half of the day,
+the return after the departure; \"11 am – 12 pm\" or \"1 pm – after
+reception\" for two others; \"8 am\" or \"back 5 pm\" for one, and \"no
+time\" for none."
+  (let* ((departure (trip-departure trip))
+         (return-time (trip-return-time trip))
+         (leaves (plain-clock departure))
+         (back (plain-clock return-time)))
+    (cond ((and leaves back (< leaves back) (eq (< leaves 720) (< back 720)))
+           (multiple-value-bind (from half) (clock-parts leaves)
+             (format nil "~a–~a ~a" from (clock-parts back) half)))
+          ((and (non-blank-p departure) (non-blank-p return-time))
+           (format nil "~a – ~a" (clock-text departure) (clock-text return-time)))
+          ((non-blank-p departure) (clock-text departure))
+          ((non-blank-p return-time) (format nil "back ~a" (clock-text return-time)))
+          (t "no time"))))
+
+(defun trip-over-p (trip)
+  "True when TRIP is over: its day is before today, or it is today and the
+time it is back -- its return, or its departure when it has none -- has
+passed (SHEET-CLOCK, as the reminders read it).  A trip whose last time
+cannot be read is not taken to be over."
+  (let ((key (trip-date-key trip))
+        (today (current-year-date-key (today))))
+    (cond ((null key) nil)
+          ((/= key today) (< key today))
+          (t (let* ((departure (trip-departure trip))
+                    (return-time (trip-return-time trip))
+                    (back (cond ((non-blank-p return-time) (sheet-clock return-time departure))
+                                ((non-blank-p departure) (sheet-clock departure))))
+                    (now (or *now* (local-time:now))))
+               (and back
+                    (< back (+ (* 60 (local-time:timestamp-hour now))
+                               (local-time:timestamp-minute now)))))))))
+
+(defun format-schedule-list (trips &key (strike t))
   "Render TRIPS as Slack mrkdwn that reads on a phone, where the rows of a
 fixed-width table are wider than the screen and wrap.  Each day is a bold
-heading such as \"*Tue Sep 8*\", with a blank line between days; under it each
-trip is a bullet -- its times in bold, then the vehicle and the destination --
-and, on the line below, its passengers, driver first:
+heading (DAY-LABEL); under it each trip is a bullet -- its times in bold
+\(TRIP-TIMES), then the destination and the vehicle -- and, on the line below,
+its passengers, the driver first and in bold, with a blank line after every
+trip:
 
-  *Tue Sep 8*
-  • *8:35 am – 10:30 am* · DGH · SHMS
+  *Today · Tue Sep 8*
+  • ~8:35–10:30 am · SHMS · DGH~
         MM, DM
 
+  • *1–3 pm* · Bank · LGH
+        *DM*
+
 The passengers are listed once when the same people go and come back, and as
-\"out: ... · back: ...\" when they differ.  Nothing is shortened: a long note
-wraps.  TRIPS must already be ordered by day."
+\"out: ... · back: ...\" when they differ, each leg's driver in bold.  A trip
+that is over (TRIP-OVER-P) is struck through, nothing in it bold, unless
+STRIKE is NIL.  Nothing is shortened: a long note wraps.  TRIPS must already
+be ordered by day.  MESSAGE-CHUNKS splits a long list at the blank line
+before a heading."
   (with-output-to-string (out)
-    (let ((previous-day nil))
+    (let ((previous-day nil)
+          (first t))
       (dolist (tr trips)
+        (unless first (terpri out))
         (unless (equal (trip-day tr) previous-day)
-          (when previous-day (terpri out))
-          (format out "*~a*~%" (format-short-date (trip-day tr)))
+          (format out "*~a*~%" (day-label (trip-day tr)))
           (setf previous-day (trip-day tr)))
-        (let ((departure (trip-departure tr))
-              (return-time (trip-return-time tr))
+        (setf first nil)
+        (let ((over (and strike (trip-over-p tr)))
               (destination (trip-destination tr))
               (going (trip-dep-passengers tr))
               (coming (trip-ret-passengers tr)))
-          (format out "• *~a* · ~a~@[ · ~a~]~%"
-                  (cond ((and (non-blank-p departure) (non-blank-p return-time))
-                         (format nil "~a – ~a" departure return-time))
-                        ((non-blank-p departure) departure)
-                        ((non-blank-p return-time) (format nil "back ~a" return-time))
-                        (t "no time"))
-                  (string-upcase (symbol-name (trip-vehicle tr)))
-                  (and (non-blank-p destination) destination))
-          (cond ((not (equal going coming))
-                 (format out "      out: ~:[—~;~:*~{~a~^, ~}~] · back: ~:[—~;~:*~{~a~^, ~}~]~%"
-                         going coming))
-                (going
-                 (format out "      ~{~a~^, ~}~%" going))))))))
+          (flet ((people (initials)
+                   (cond ((null initials) "—")
+                         (over (format nil "~{~a~^, ~}" initials))
+                         (t (format nil "*~a*~{, ~a~}" (first initials) (rest initials))))))
+            (format out (if over "• ~~~a~@[ · ~a~] · ~a~~~%" "• *~a*~@[ · ~a~] · ~a~%")
+                    (trip-times tr)
+                    (and (non-blank-p destination) destination)
+                    (string-upcase (symbol-name (trip-vehicle tr))))
+            (cond ((not (equal going coming))
+                   (format out "      out: ~a · back: ~a~%" (people going) (people coming)))
+                  (going
+                   (format out "      ~a~%" (people going))))))))))
 
 (defun schedule-order (a b)
   "True when trip A comes before trip B in a schedule table: by day, then
@@ -1488,8 +1577,9 @@ first."
                (end-dt (if (>= (current-year-date-key e1) (current-year-date-key e2)) e1 e2))
                (start-key (current-year-date-key start-dt))
                (end-key (current-year-date-key end-dt))
-               (start-label (format-booking-day start-dt))
-               (end-label (format-booking-day end-dt))
+               (one-day (= start-key end-key))
+               (start-label (short-date start-dt))
+               (end-label (short-date end-dt))
                (sheets (find-week-sheets-in-range start-key end-key)))
           (flet ((in-range-p (tr)
                    (let ((k (trip-date-key tr)))
@@ -1497,11 +1587,14 @@ first."
             (let* ((trips (sort (remove-if-not #'in-range-p (mapcan #'sheet-trips sheets))
                                 #'schedule-order))
                    (out (cond ((null sheets)
-                               (format nil "No schedule sheets cover ~a~@[ through ~a~].~%"
-                                       start-label
-                                       (unless (= start-key end-key) end-label)))
+                               (format nil "No schedule sheet covers ~a~:[ to ~a~;~*~].~%"
+                                       start-label one-day end-label))
+                              ((and (null trips) one-day)
+                               (let ((relative (relative-day start-key)))
+                                 (format nil "Nothing is booked ~:[on ~a~;~:*~(~a~) (~a)~].~%"
+                                         relative start-label)))
                               ((null trips)
-                               (format nil "No trips scheduled from ~a to ~a.~%"
+                               (format nil "Nothing is booked from ~a to ~a.~%"
                                        start-label end-label))
                               (t (format-schedule-list trips)))))
               (write-string out)
@@ -1519,8 +1612,9 @@ when none is."
 
 (defun proposal-trip-view (proposal)
   "PROPOSAL's trip as it will read once written, listed as VIEW-SCHEDULE
-lists one (FORMAT-SCHEDULE-LIST)."
-  (format-schedule-list (list (proposal-trip proposal))))
+lists one (FORMAT-SCHEDULE-LIST), but never struck through: a trip booked
+after it took place is not one cancelled."
+  (format-schedule-list (list (proposal-trip proposal)) :strike nil))
 
 (defun proposal-clash-checked-p (proposal)
   "True when PROPOSAL's times could be read as a window, so that it was

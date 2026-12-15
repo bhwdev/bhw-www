@@ -17,6 +17,7 @@
   (:import-from #:flexi-streams)
   (:import-from #:graph-db)
   (:import-from #:ironclad)
+  (:import-from #:local-time)
   (:documentation
    "Tests for bhw/slack-bot/bot.
 
@@ -531,9 +532,9 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
   ;; fences: the rows of a fixed-width table wrap on a phone
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range) (declare (ignore range))
-                             (format t "*Mon Apr 20*~%• *8 am* · DGH · SHMS~%      MM~%")
+                             (format t "*Mon Apr 20*~%• *8 am* · SHMS · DGH~%      MM~%")
                              "ignored")))
-    (expect (equal (list (format nil "*Mon Apr 20*~%• *8 am* · DGH · SHMS~%      MM"))
+    (expect (equal (list (format nil "*Mon Apr 20*~%• *8 am* · SHMS · DGH~%      MM"))
                    (sb::cmd-view (make-params "text" "today")))))
   (with-mocked-functions ((vb:view-schedule
                            (lambda (&optional range) (declare (ignore range)) (error "no sheet"))))
@@ -555,12 +556,13 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
   ;; short text: one message, without the newline that ends it
   (expect (equal '("No trips.") (sb::message-chunks (format nil "No trips.~%"))))
   (expect (null (sb::message-chunks "")))
-  ;; long text is split between days (at blank lines), every part under the
-  ;; limit, and no day lost, duplicated or cut in two
+  ;; long text is split between days (at a blank line before a heading, not
+  ;; at the ones between trips), every part under the limit, and no day lost,
+  ;; duplicated or cut in two
   (let* ((days (loop for d from 1 to 8
-                     collect (format nil "*Day ~d*~%~{~a~^~%~}" d
+                     collect (format nil "*Day ~d*~%~{~a~^~2%~}" d
                                      (loop for r from 1 to 5
-                                           collect (format nil "• ROW ~d-~d ~a" d r
+                                           collect (format nil "• ROW ~d-~d ~a~%      *AB*, CD" d r
                                                            (make-string 30 :initial-element #\z))))))
          (parts (sb::message-chunks (format nil "~{~a~^~2%~}~%" days) :limit 700)))
     (expect (> (length parts) 1))
@@ -568,8 +570,22 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
       (expect (<= (length p) 700))
       (expect (uiop:string-prefix-p "*Day " p)))
     (expect (equal days
-                   (loop for p in parts append (cl-ppcre:split "\\n\\n" p)))))
-  ;; a day longer than the limit is split between its lines
+                   (loop for p in parts append (cl-ppcre:split "\\n\\n(?=\\*)" p)))))
+  ;; a day longer than the limit is split between its trips, in a message of
+  ;; its own
+  (let* ((trips (loop for i from 1 to 12
+                      collect (format nil "• TRIP ~2d ~a~%      *AB*, CD" i
+                                      (make-string 30 :initial-element #\y))))
+         (parts (sb::message-chunks (format nil "*Short day*~2%*Long day*~%~{~a~^~2%~}~%" trips)
+                                    :limit 200)))
+    (expect (string= "*Short day*" (first parts)))
+    (expect (> (length parts) 2))
+    (dolist (p (rest parts))
+      (expect (<= (length p) 200))
+      (expect (or (uiop:string-prefix-p "*Long day*" p) (uiop:string-prefix-p "• TRIP" p))))
+    (expect (string= (format nil "*Long day*~%~{~a~^~2%~}" trips)
+                     (format nil "~{~a~^~2%~}" (rest parts)))))
+  ;; a trip longer than the limit is split between its lines
   (let* ((lines (loop for i from 1 to 30
                       collect (format nil "line ~2d ~a" i (make-string 40 :initial-element #\x))))
          (parts (sb::message-chunks (format nil "short day~2%~{~a~%~}" lines) :limit 300)))
@@ -1311,20 +1327,22 @@ DGH is already out to SHMS."
 (defmacro with-booking-mocks ((&key (proposal '(sample-proposal)) commits) &body body)
   "Run BODY with PROPOSE-NATURAL answering PROPOSAL, COMMIT-BOOKING pushing
 what it is given onto the place COMMITS and printing what it wrote, and
-nothing held for anyone beforehand."
-  `(with-mocked-functions ((sb::registered-initials (lambda () '()))
-                           (vb:propose-natural
-                            (lambda (text &key week registered-initials)
-                              (declare (ignore text week registered-initials))
-                              ,proposal))
-                           (vb:commit-booking
-                            (lambda (proposal)
-                              (push proposal ,commits)
-                              (format t "Created LGH booking on Thursday April 9~%")
-                              (vb:proposal-trip proposal))))
-     (clrhash sb::*pending-bookings*)
-     (unwind-protect (progn ,@body)
-       (clrhash sb::*pending-bookings*))))
+nothing held for anyone beforehand.  Now is noon the day before Thursday April
+9 2026, so the day's trips are listed as to come, not struck through as over."
+  `(let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 8 4 2026)))
+    (with-mocked-functions ((sb::registered-initials (lambda () '()))
+                            (vb:propose-natural
+                             (lambda (text &key week registered-initials)
+                               (declare (ignore text week registered-initials))
+                               ,proposal))
+                            (vb:commit-booking
+                             (lambda (proposal)
+                               (push proposal ,commits)
+                               (format t "Created LGH booking on Thursday April 9~%")
+                               (vb:proposal-trip proposal))))
+      (clrhash sb::*pending-bookings*)
+      (unwind-protect (progn ,@body)
+        (clrhash sb::*pending-bookings*)))))
 
 (defun book-as (user-id text)
   (sb::cmd-book (make-params "text" text "user_id" user-id)))
@@ -1356,7 +1374,7 @@ nothing held for anyone beforehand."
         (let ((last (car (last reply))))
           (expect (search "I'd book this trip" last))
           (expect (search "Dentist" last))
-          (expect (search "11:00 am" last))
+          (expect (search "11 am – 12 pm" last))
           (expect (search "`y`" last))
           (expect (search "`edit`" last))
           (expect (search "15 minutes" last))

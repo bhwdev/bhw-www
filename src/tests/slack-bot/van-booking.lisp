@@ -3,7 +3,8 @@
 
 (uiop:define-package #:bhw/tests/slack-bot/van-booking
   (:use #:common-lisp)
-  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-signals)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:defexperiment #:expect #:expect-equal
+                #:expect-signals)
   (:local-nicknames (#:vb #:bhw/slack-bot/van-booking)
                     (#:bn #:bhw/slack-bot/booking-nlp))
   (:import-from #:bhw/slack-bot/van-booking
@@ -992,7 +993,7 @@ of them made."
   (expect (not (vb::booked-trip-p (make-trip :destination nil :departure nil))))
 
   ;; view-schedule-default-today
-  ;; With an empty sheet, view-schedule returns the "no trips" message.
+  ;; With an empty sheet, view-schedule says nothing is booked today.
   ;; Pins a week range covering every day of the year so the default
   ;; "today" always finds a sheet, whatever today's date is.
   (let ((vb::*weeks* '("Jan 1-Dec 31"))
@@ -1000,10 +1001,14 @@ of them made."
     (call-with-mock-read-sheet sheet
                                (lambda ()
                                  (let ((out (view-schedule)))
-                                   (expect (search "No trips scheduled" out))))))
+                                   (expect (string= (format nil "Nothing is booked today (~a).~%"
+                                                            (vb::short-date (bn:today)))
+                                                    out))))))
 
   ;; view-schedule-renders-trips
-  (let* ((day-str (vb::format-booking-day (bn:parse-day "April 22")))
+  ;; Now is noon on Tuesday April 21 2026, the day before.
+  (let* ((bn:*now* (local-time:encode-timestamp 0 0 0 12 21 4 2026))
+         (day-str (vb::format-booking-day (bn:parse-day "April 22")))
          (block (make-block (format nil "~A           ~A" day-str day-str)
                             '(:dgh "SHMS")
                             '(:dgh ("8:35 am" "10:30 am"))
@@ -1013,14 +1018,14 @@ of them made."
                                (lambda ()
                                  (let ((out (let ((vb::*weeks* *sample-weeks*))
                                               (view-schedule "April 22"))))
-                                   (expect (search "SHMS" out))
-                                   (expect (search "8:35 am" out))
-                                   (expect (search "DGH" out))
-                                   (expect (search "MM, DM" out))
                                    ;; the phone list, not the table
-                                   (expect (uiop:string-prefix-p
-                                            (format nil "*Wed Apr 22*~%• *8:35 am ") out))
-                                   (expect (not (search "Vehicle" out)))))))
+                                   (expect (string= (format nil "*Tomorrow · Wed Apr 22*~%• *8:35–10:30 am* · SHMS · DGH~%      *MM*, DM~%")
+                                                    out))
+                                   ;; at 11 am on the day it is over, and struck through
+                                   (let ((bn:*now* (local-time:encode-timestamp 0 0 0 11 22 4 2026)))
+                                     (expect (string= (format nil "*Today · Wed Apr 22*~%• ~~8:35–10:30 am · SHMS · DGH~~~%      MM, DM~%")
+                                                      (let ((vb::*weeks* *sample-weeks*))
+                                                        (view-schedule "April 22")))))))))
 
   ;; view-schedule-no-sheet
   ;; Date out of any configured week → informative message, no fetch.
@@ -1036,7 +1041,8 @@ of them made."
                    nil))
            (let ((out (let ((vb::*weeks* *sample-weeks*))
                         (view-schedule (format nil "December 25 ~D" year)))))
-             (expect (search "No schedule sheets cover" out))
+             (expect (search "No schedule sheet covers " out))
+             (expect (not (search " to " out)))
              (expect (not called))))
       (setf (symbol-function 'vb::read-sheet) original)))
 
@@ -1063,8 +1069,11 @@ of them made."
                                    (expect (< morning-pos afternoon-pos)))))))
 
 (deftest format-schedule-list (:suite van-booking)
-  (let* ((dash (string (code-char 8211)))
-         (trips (list (make-trip :day "Monday April 20" :vehicle :dgh :destination "SHMS"
+  ;; Now is noon on Monday April 20 2026.
+  (let* ((bn:*now* (local-time:encode-timestamp 0 0 0 12 20 4 2026))
+         (dash (string (code-char 8211)))
+         (trips (list ;; back at 10 am, so over
+                      (make-trip :day "Monday April 20" :vehicle :dgh :destination "SHMS"
                                  :departure "8 am" :return-time "10 am"
                                  :dep-passengers '("MM" "DM") :ret-passengers '("MM" "DM"))
                       ;; different people come back; a long note is not shortened
@@ -1084,22 +1093,84 @@ of them made."
                                  :destination "" :departure nil :return-time "5 pm"
                                  :ret-passengers '("BW"))))
          (lines (cl-ppcre:split "\\n" (vb::format-schedule-list trips))))
-    (expect (equal (list "*Mon Apr 20*"
-                         (format nil "• *8 am ~a 10 am* · DGH · SHMS" dash)
-                         "      MM, DM"
-                         (format nil "• *1 pm ~a after reception (around 2:30 pm)* · LGH · Bank" dash)
-                         "      out: DM · back: DM, BW"
-                         ""
-                         "*Tue Apr 21*"
-                         "• *9 am* · CHEVY · Pool"
-                         "      out: CG · back: —"
-                         "• *no time* · PERSONAL · Airport"
-                         "• *back 5 pm* · DGH"
-                         "      out: — · back: BW")
-                   lines))
+    ;; a blank line after every trip, each leg's driver in bold, the trip
+    ;; that is over struck through and nothing in it bold
+    (expect-equal (list "*Today · Mon Apr 20*"
+                        "• ~8–10 am · SHMS · DGH~"
+                        "      MM, DM"
+                        ""
+                        (format nil "• *1 pm ~a after reception (around 2:30 pm)* · Bank · LGH" dash)
+                        "      out: *DM* · back: *DM*, BW"
+                        ""
+                        "*Tomorrow · Tue Apr 21*"
+                        "• *9 am* · Pool · CHEVY"
+                        "      out: *CG* · back: —"
+                        ""
+                        "• *no time* · Airport · PERSONAL"
+                        ""
+                        "• *back 5 pm* · DGH"
+                        "      out: — · back: *BW*")
+                  lines)
+    ;; nothing struck through when asked not to
+    (expect-equal (format nil "*Today · Mon Apr 20*~%• *8–10 am* · SHMS · DGH~%      *MM*, DM~%")
+                  (vb::format-schedule-list (list (first trips)) :strike nil))
     ;; no line is wider than a phone shows without wrapping, the long note aside
     (dolist (line (remove-if (lambda (line) (search "reception" line)) lines))
       (expect (<= (length line) 36)))))
+
+(defexperiment trip-times-are-short
+    (:suite van-booking
+     :factors ((times '(("8:35 am" "10:30 am" "8:35–10:30 am")
+                        ("7 pm" "9 pm" "7–9 pm")
+                        ("8:00 am" "10:00 am" "8–10 am")
+                        ("19:00" "21:30" "7–9:30 pm")
+                        ("noon" "1:30 pm" "12–1:30 pm")
+                        ;; the halves differ, or the return is not after
+                        ("11:00 am" "12:00 pm" "11 am – 12 pm")
+                        ("9 am" "8 am" "9 am – 8 am")
+                        ;; as written: a time that could be the evening, a
+                        ;; note, a mark
+                        ("9:30" "11:30 am" "9:30 – 11:30 am")
+                        ("1 pm" "after reception (around 2:30 pm)"
+                         "1 pm – after reception (around 2:30 pm)")
+                        ("*12:30 pm" "2 pm" "*12:30 pm – 2 pm")
+                        ("TBD" "" "TBD")
+                        ;; one time, or none
+                        ("11:00 am" "" "11 am")
+                        ("" "5:00 pm" "back 5 pm")
+                        (nil nil "no time"))))
+     :claim "a trip's times say am or pm once when both are plain times of one half of the day, and are shown as written when not plain")
+  (destructuring-bind (departure return-time shown) times
+    (expect-equal shown (vb::trip-times (make-trip :departure departure :return-time return-time)))))
+
+(defexperiment trips-over-are-past
+    (:suite van-booking
+     :factors ((trip '(("Sunday April 19" "8 am" "10 am" t)
+                       ("Tuesday April 21" "8 am" "10 am" nil)
+                       ;; today, at noon
+                       ("Monday April 20" "8 am" "10:30 am" t)
+                       ("Monday April 20" "8 am" "2 pm" nil)
+                       ("Monday April 20" "8 am" "after reception (around 2:30 pm)" nil)
+                       ("Monday April 20" "8 am" "after lunch (around 11:30)" t)
+                       ("Monday April 20" "11 am" "" t)
+                       ("Monday April 20" "1 pm" "" nil)
+                       ;; a time that cannot be read is not past
+                       ("Monday April 20" "8 am" "TBD" nil)
+                       ("Monday April 20" "" "" nil)
+                       ("some day" "8 am" "10 am" nil))))
+     :claim "a trip is over when its day is past, or it is today and it is back, or gone when it has no return")
+  (destructuring-bind (day departure return-time over) trip
+    (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 20 4 2026)))
+      (expect-equal over (vb::trip-over-p (make-trip :day day :departure departure
+                                                     :return-time return-time))))))
+
+(deftest day-labels (:suite van-booking)
+  (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 20 4 2026)))
+    (expect-equal "Today · Mon Apr 20" (vb::day-label "Monday April 20"))
+    (expect-equal "Tomorrow · Tue Apr 21" (vb::day-label "Tuesday April 21"))
+    (expect-equal "Wed Apr 22" (vb::day-label "Wednesday April 22"))
+    (expect-equal "Sun Apr 19" (vb::day-label "Sunday April 19"))
+    (expect-equal "some day" (vb::day-label "some day"))))
 
 (deftest phrase-date-range-tests (:suite van-booking)
   ;; Pinned to Wednesday April 22 2026 so the sample sheets "Apr 20-26" and
@@ -1201,13 +1272,22 @@ of them made."
       (expect (= 20260425 (vb::date-key e))))
     (expect (not (vb::phrase-date-range "gibberish nonsense")))
     (expect (not (vb:date-range-phrase-p "gibberish nonsense")))
+    ;; one day with nothing booked is named, today and tomorrow as such
+    (call-with-mock-read-sheet (make-test-sheet)
+                               (lambda ()
+                                 (expect-equal (format nil "Nothing is booked today (Wed Apr 22).~%")
+                                               (view-schedule "today"))
+                                 (expect-equal (format nil "Nothing is booked tomorrow (Thu Apr 23).~%")
+                                               (view-schedule "tomorrow"))
+                                 (expect-equal (format nil "Nothing is booked on Fri Apr 24.~%")
+                                               (view-schedule "Friday"))))
     ;; the /help example: both weeks' sheets are read and the window is labelled
     (let ((sheets-read '()))
       (with-mocked-functions ((vb::read-sheet (lambda (sheet-name)
                                                 (push sheet-name sheets-read)
                                                 (make-test-sheet))))
         (let ((out (view-schedule "this week and next week")))
-          (expect (search "No trips scheduled from Monday April 20 to Sunday May 3" out))
+          (expect (search "Nothing is booked from Mon Apr 20 to Sun May 3." out))
           (expect (equal '("Apr 20-26" "Apr 27-May 3") (reverse sheets-read))))))
     ;; a month reads every week sheet that overlaps it
     (let ((sheets-read '()))
@@ -1215,7 +1295,7 @@ of them made."
                                                 (push sheet-name sheets-read)
                                                 (make-test-sheet))))
         (let ((out (view-schedule "this month")))
-          (expect (search "No trips scheduled from Wednesday April 1 to Thursday April 30" out))
+          (expect (search "Nothing is booked from Wed Apr 1 to Thu Apr 30." out))
           (expect (equal '("Mar 30-Apr 5 (Holy wk)" "Apr 6-12" "Apr 13-19 " "Apr 20-26" "Apr 27-May 3")
                          (reverse sheets-read))))))
     ;; the phrases that once failed in Slack ("/view the whole week",
@@ -1223,11 +1303,11 @@ of them made."
     (call-with-mock-read-sheet (make-test-sheet)
                                (lambda ()
                                  (dolist (p '("the whole week" "the week" "all week"))
-                                   (expect (search "from Monday April 20 to Sunday April 26"
+                                   (expect (search "from Mon Apr 20 to Sun Apr 26"
                                                    (view-schedule p)) (format nil "view-schedule ~s" p)))
-                                 (expect (search "from Wednesday April 22 to Sunday April 26"
+                                 (expect (search "from Wed Apr 22 to Sun Apr 26"
                                                  (view-schedule "the rest of the week")))
-                                 (expect (search "from Saturday April 25 to Sunday May 3"
+                                 (expect (search "from Sat Apr 25 to Sun May 3"
                                                  (view-schedule "the weekend and next week")))))
     ;; the compact shape the sheet's tabs use, which "/view sept 19-22" once
     ;; failed on: the month carries across the hyphen either way round
@@ -1235,14 +1315,14 @@ of them made."
                                (lambda ()
                                  (dolist (p '("Apr 20-26" "Apr 20 - 26" "Apr 20-Apr 26"
                                               "20-26 Apr" "April 20-26"))
-                                   (expect (search "from Monday April 20 to Sunday April 26"
+                                   (expect (search "from Mon Apr 20 to Sun Apr 26"
                                                    (view-schedule p)) (format nil "view-schedule ~s" p)))
-                                 (expect (search "from Monday March 30 to Sunday April 5"
+                                 (expect (search "from Mon Mar 30 to Sun Apr 5"
                                                  (view-schedule "Mar 30-Apr 5")))))
     ;; a reversed range still works, and an unreadable one names the whole phrase
     (call-with-mock-read-sheet (make-test-sheet)
                                (lambda ()
-                                 (expect (search "from Monday April 20 to Sunday April 26"
+                                 (expect (search "from Mon Apr 20 to Sun Apr 26"
                                                  (view-schedule "Apr 26 to Apr 20")))))
     (let ((c (handler-case (progn (view-schedule "this week and nonsense") nil)
                (error (c) c))))
@@ -1893,13 +1973,12 @@ BOOKING-INCOMPLETE signalled, if any."
       (expect (equal '() reads)))
     (expect (eq :create (vb:proposal-action proposal)))
     (expect (vb:proposal-clash-checked-p proposal))
-    (let ((view (vb:proposal-trip-view proposal)))
-      (expect (search "DGH" view))
-      (expect (search "Dentist" view))
-      (expect (search "8:00 am" view))
-      (expect (search "BW, CG" view))
-      ;; the list /view gives, not a table
-      (expect (uiop:string-prefix-p (format nil "*Thu Apr 9*~%• *8:00 am ") view)))
+    ;; the list /view gives, not a table, and not struck through though the
+    ;; trip is over (now is noon on the 10th)
+    (let ((view (let ((bn:*now* (local-time:encode-timestamp 0 0 0 12 10 4 2026)))
+                  (vb:proposal-trip-view proposal))))
+      (expect (string= (format nil "*Thu Apr 9*~%• *8–10 am* · Dentist · DGH~%      *BW*, CG~%")
+                       view)))
     ;; nothing is booked that day yet
     (expect (not (vb:proposal-day-view proposal)))
     ;; the write is BOOK's, after one re-read of the sheet
@@ -1934,6 +2013,31 @@ BOOKING-INCOMPLETE signalled, if any."
       (expect (equal '(("F8:F8" (("GG")) "test-sheet")
                        ("G8:G8" (("GG")) "test-sheet"))
                      writes))))
+
+  ;; the-day-as-booked-lists-that-day's-booked-trips-only
+  (flet ((trip (vehicle destination departure)
+           (make-trip :day "Thursday April 9" :vehicle vehicle :destination destination
+                      :departure departure :return-time ""
+                      :dep-passengers '("MM") :ret-passengers '("MM"))))
+    (let* ((dgh (trip :dgh "SHMS" "8:35 am"))
+           (lgh (trip :lgh "Bank" "1 pm"))
+           (free (make-trip :day "Thursday April 9" :vehicle :chevy
+                            :destination "" :departure "" :return-time ""))
+           ;; another day's trip, and the free slot, are not listed
+           (later (make-trip :day "Sunday April 19" :vehicle :dgh :destination "Pool"
+                             :departure "9 am" :return-time ""))
+           (proposal (vb:make-proposal :action :create :day "Thursday April 9"
+                                       :trip (trip :chevy "Dentist" "11 am")
+                                       :trips (list lgh free later dgh)))
+           ;; noon the day before
+           (bn:*now* (local-time:encode-timestamp 0 0 0 12 8 4 2026)))
+      (expect (equal (list "*Tomorrow · Thu Apr 9*"
+                           "• *8:35 am* · SHMS · DGH"
+                           "      *MM*"
+                           ""
+                           "• *1 pm* · Bank · LGH"
+                           "      *MM*")
+                     (cl-ppcre:split "\\n" (vb:proposal-day-view proposal))))))
 
   ;; nobody-new-to-add-proposes-nothing
   (let ((trips (vb::parse-schedule (sheet-with-shms) :sheet-name "test-sheet")))

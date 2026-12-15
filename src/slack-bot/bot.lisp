@@ -883,31 +883,41 @@ PARSE-INITIAL's scan for an uppercase run, which is what lets a sentence
 (defun message-chunks (text &key (limit 3500))
   "TEXT as a list of messages of at most LIMIT characters each, for a reply
 that may be longer than the 4000 characters past which Slack splits or
-truncates a message.  A split lands on a blank line (the gap between two days
-of a schedule), so no message opens in the middle of a day; a single day
-longer than LIMIT is split between its lines."
+truncates a message.  A schedule (FORMAT-SCHEDULE-LIST) has a blank line
+after every trip, and a day's bold heading after some of them: a split lands
+on a blank line before a heading, so no message opens in the middle of a day;
+a day longer than LIMIT is split between its trips (at its other blank
+lines), and a trip longer than that between its lines."
   (let ((chunks '())
-        (current nil))
-    (flet ((add (piece separator)
-             (cond ((null current)
-                    (setf current piece))
-                   ((<= (+ (length current) (length separator) (length piece)) limit)
-                    (setf current (concatenate 'string current separator piece)))
-                   (t
-                    (push current chunks)
-                    (setf current piece))))
-           (flush ()
-             (when current
-               (push current chunks)
-               (setf current nil))))
-      (dolist (day (cl-ppcre:split "\\n{2,}" (string-trim '(#\Newline #\Space) text)))
-        (cond ((<= (length day) limit)
-               (add day (format nil "~2%")))
-              (t
-               (flush)
-               (dolist (line (cl-ppcre:split "\\n" day))
-                 (add line (string #\Newline)))
-               (flush))))
+        (current nil)
+        (blank-line (format nil "~2%")))
+    (labels ((add (piece separator)
+               (cond ((null current)
+                      (setf current piece))
+                     ((<= (+ (length current) (length separator) (length piece)) limit)
+                      (setf current (concatenate 'string current separator piece)))
+                     (t
+                      (push current chunks)
+                      (setf current piece))))
+             (flush ()
+               (when current
+                 (push current chunks)
+                 (setf current nil)))
+             (pack (text levels)
+               ;; LEVELS: (splitter . separator) for days, trips and lines, a
+               ;; piece too long for LIMIT going down to the next.
+               (destructuring-bind ((splitter . separator) &rest finer) levels
+                 (dolist (piece (cl-ppcre:split splitter text))
+                   (cond ((or (null finer) (<= (length piece) limit))
+                          (add piece separator))
+                         (t
+                          (flush)
+                          (pack piece finer)
+                          (flush)))))))
+      (pack (string-trim '(#\Newline #\Space) text)
+            `(("\\n{2,}(?=\\*)" . ,blank-line)
+              ("\\n{2,}" . ,blank-line)
+              ("\\n" . ,(string #\Newline))))
       (flush))
     (nreverse chunks)))
 
