@@ -2,7 +2,7 @@
 
 ## Architecture
 
-One SBCL process serves four parts, each a group of package-inferred
+One SBCL process serves five parts, each a group of package-inferred
 systems under `src/`:
 
 - `site/` -- the personal website (`pages`) and the frame every page shares
@@ -33,6 +33,18 @@ systems under `src/`:
   The console and the screen draw a change to their room in their own page's
   thread (`clog:post` from `live`'s subscriber), and unsubscribe in a close
   hook; the screen's clock is a `clog:schedule` timer.
+- `feeds/` -- RSS and Atom feeds as mail, with no pages: the list, an Org file
+  in elfeed-org's format (`subscriptions`), the formats, read with Plump
+  (`feed`), an item as a message and its Maildir (`mail`), the graph-db store
+  of what was delivered (`database`), and the thread that polls (`poller`).
+  The list is `<data root>/feeds/feeds.org`, which is private, so not in the
+  repository, and without which nothing is polled: the laptop's `feeds-sync`
+  job copies it there over SSH and fetches `<data root>/feeds/maildir/` with
+  mbsync, through Dovecot's `imap` on the host. An item's message is named by a
+  hash of the feed's URL (without its scheme) and the item's id; a change to
+  `poller::item-key` would deliver everything again, and one to
+  `feed:html-text`, which `item-digest` hashes, replace every message still in
+  its feed.
 
 `main.lisp` is the composition root: `initialize-application` opens the
 stores, starts the scheduler and CLOG, and has each part register its routes.
@@ -51,11 +63,14 @@ presenter's `/plp-images/` before CLOG,
 and sends files with ETags (its `serve-static-file` method). Those handlers
 take a request plist and return `(status headers body)`; `request-env` and
 `reply` convert, so they are tested without a server. `http.lisp` is the
-client the bot's calls to Slack and to the Apps Script go through: Drakma,
+client the bot's calls to Slack and to the Apps Script, and the feeds
+(`fetch`, octets up to a limit), go through: Drakma,
 with certificates verified and a deadline on the whole exchange (Drakma has
 no read timeout on SBCL). Its TLS is pure-tls's, in Lisp, in place of cl+ssl
 and OpenSSL: TLS 1.3 only (a server without it fails the handshake), roots
-from `$SSL_CERT_FILE`, else `$SSL_CERT_DIR`. `store.lisp` is the
+from `$SSL_CERT_FILE`, else `$SSL_CERT_DIR`. `fetch` offers X25519 first: by
+default pure-tls offers only X25519MLKEM768, and its second ClientHello, when a
+server without that asks for another group, is refused by some. `store.lisp` is the
 graph-db plumbing the stores share (one system directory per process). A
 vertex is found by its key through a unique constraint, read with
 `graph-db:unique-lookup`: a `:unique` slot, or `def-unique` for a key of two
@@ -124,7 +139,7 @@ failing trial replays alone (`cl-falsify:replay-trial`), and
 `cl-falsify:reduce-trial` cuts a failing string or list factor down.
 `src/tests/fuzz.lisp` checks properties of what reads outside input (request
 paths, Slack's requests, websocket frames and messages, bookings, song texts,
-a room's keys, the presenter's store) on such random inputs; its sub-suites
+a room's keys, the presenter's store, feeds) on such random inputs; its sub-suites
 run alone (`(cl-falsify:run 'bhw/tests/fuzz::songs)`).
 
 ## Commands

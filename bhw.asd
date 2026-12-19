@@ -8,7 +8,8 @@
   :description "Personal Web Application"
   :long-description
   "bhw-www is a personal web application: a website, a Douay-Rheims
-Bible reader and a Slack bot that books vans, served by one process."
+Bible reader, a Slack bot that books vans and a feed reader's back end, served
+by one process."
   :license  "GNU Affero General Public License 3.0 or later"
   :homepage "https://www.bhw.name/blog/bhw-www-doc.html"
   :bug-tracker "https://github.com/bhwdev/bhw-www/issues"
@@ -55,6 +56,7 @@ Bible reader and a Slack bot that books vans, served by one process."
                "bhw/tests/main"
                "bhw/tests/bible"
                "bhw/tests/plp"
+               "bhw/tests/feeds"
                "bhw/tests/slack-bot/nlp"
                "bhw/tests/slack-bot/booking-nlp"
                "bhw/tests/slack-bot/van-booking"

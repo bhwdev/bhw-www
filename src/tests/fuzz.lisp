@@ -23,12 +23,17 @@
                     (#:store #:bhw/store)
                     (#:db #:bhw/plp/database)
                     (#:live #:bhw/plp/live)
-                    (#:console #:bhw/plp/console))
+                    (#:console #:bhw/plp/console)
+                    (#:subs #:bhw/feeds/subscriptions)
+                    (#:feed #:bhw/feeds/feed)
+                    (#:mail #:bhw/feeds/mail)
+                    (#:poller #:bhw/feeds/poller)
+                    (#:feeds-tests #:bhw/tests/feeds))
   (:documentation
    "Properties of what reads outside input, checked on inputs made at random:
 request paths and headers, Slack's requests, a page's websocket frames and
 messages, booking requests and the sheet's cells, song texts, a room driven
-by its keys and buttons, and the presenter's store.
+by its keys and buttons, the presenter's store, and feeds.
 
 Each input is a trial of a cl-falsify test, drawn by WITH-FACTORS from the
 trial's own seed, which comes from the run's seed and the test's name: the
@@ -54,6 +59,7 @@ looking."))
 (defsuite websocket :parent fuzz :documentation "A page's websocket: frames, messages, posts.")
 (defsuite songs :parent fuzz :documentation "Song texts, their slides, tags and chords.")
 (defsuite presenter :parent fuzz :documentation "The presenter's store and rooms.")
+(defsuite feeds :parent fuzz :documentation "Feeds, their list, and their items as mail.")
 
 (defparameter *seconds* 5
   "How long one input may take.")
@@ -980,3 +986,86 @@ by NIL for a song the store does not have."
                  (offset (integers -900 899)))
     (let ((at (in-time (live:parse-clock text now offset))))
       (expect (or (null at) (< now at (+ now 86401)))))))
+
+;;; Feeds
+
+(defparameter *feed-tokens*
+  '("<rss>" "<channel>" "<item>" "</item>" "<feed>" "<entry>" "</entry>" "<title>" "</title>"
+    "<title type=\"html\">" "<link>" "</link>" "<link href=\"" "\"/>" "<guid>" "</guid>" "<content type='xhtml'>"
+    "</content>" "<![CDATA[" "]]>" "&amp;" "&#55357;" "&#0;" "&#x202E;" "&lt;" "<!--" "-->" "<?x" "?>" "<!DOCTYPE"
+    "<pubDate>" "</pubDate>" "<enclosure url='" "length='" "'" "http://" "../" "//" "?" "<br>" "</" ">" "<"))
+
+(defparameter *feed-seeds*
+  (list feeds-tests::*rss*
+        "<feed xml:base='http://a.example/'><title>F</title><entry><id>1</id><title type='html'>a &amp;lt;b&amp;gt;</title><link href='x y'/><link rel='enclosure' href='e' length='9'/><updated>2026-12-19T00:00:00Z</updated><content type='xhtml'><div>c<br/></div></content></entry></feed>"
+        "<rdf:RDF><channel><title>R</title></channel><item rdf:about='u'><title>t</title><link>http://a.example/&#10;Bcc: x</link><dc:date>2026-12-19</dc:date></item></rdf:RDF>"))
+
+(defun message-problem (octets)
+  "What keeps OCTETS from being a message with the headers of the feeds' and no
+other, or NIL."
+  (let* ((message (map 'string #'code-char octets))
+         (end (search (format nil "~%~%") message)))
+    (cond ((notevery (lambda (octet) (or (= octet 10) (<= 32 octet 126))) octets) "not ASCII")
+          ((null end) "no end of the headers")
+          (t
+           (loop for line in (cl-ppcre:split "\\n" message)
+                 for start = 0 then (+ start (length previous) 1)
+                 for previous = line
+                 when (> (length line) 998)
+                   return "a line too long"
+                 when (and (< start end)
+                           (not (cl-ppcre:scan "^(?:(?:From|Subject|Date|Message-ID|Archived-At|X-Feed-URL|Keywords|MIME-Version|Content-Type|Content-Transfer-Encoding): ?| \\S)" line)))
+                   return (format nil "the header line ~S" line))))))
+
+(deftest feeds-become-messages
+    (:suite feeds :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a document is read as a feed or refused with an error, and each item of it is a well-formed message with its title and content")
+  (with-factors ((text (strings :tokens *feed-tokens* :seeds *feed-seeds*))
+                 (name (strings :tokens '("\"" "\\" "<" ">" "=?" "?=" "@" "," "(" "é"))))
+    (let ((feed (in-time (handler-case (feed:parse-feed (utf-8 text) :url "http://a.example/f")
+                           (error () nil)))))
+      (observe 'items (if feed (length (feed:feed-items feed)) :refused))
+      (expect (or (null feed) (every #'feed::item-p (feed:feed-items feed))))
+      (dolist (item (and feed (feed:feed-items feed)))
+        (let* ((octets (in-time (mail:item-message item :key "k" :from name :date 0 :tags (list name "x")
+                                                        :feed-url name)))
+               (message (map 'string #'code-char octets)))
+          (expect (null (message-problem octets)))
+          (expect (cl-ppcre:scan "^[0-9a-f]{32}\\z" (in-time (poller::item-key item text))))
+          (expect (cl-ppcre:scan "^[0-9a-f]{32}\\z" (in-time (poller::item-digest item))))
+          (when (feed:item-title item)
+            (expect (string= (string-trim " " (mail::whole (feed:one-line (feed:item-title item))))
+                             (feeds-tests:decoded-header message "Subject"))))
+          (when (feed:item-content item)
+            (expect (search (mail::whole (feed:item-content item))
+                            (feeds-tests:message-html message)))))))))
+
+(deftest header-texts-read-back
+    (:suite feeds :trials 10000 :evidence (:max-failure-rate 1/3000)
+     :claim "a subject, however long and in whatever script, reads back from its header as it was")
+  (with-factors ((text (strings :tokens '("=?" "?=" "=?utf-8?B?YQ==?=" " " "é" "日本語" "word"))))
+    (let ((octets (in-time (mail:html-message :key "k" :from "f" :subject text :date 0 :html ""))))
+      (expect (null (message-problem octets)))
+      (expect (string= (feed:one-line (mail::whole text))
+                       (feeds-tests:decoded-header (map 'string #'code-char octets) "Subject"))))))
+
+(deftest dates-read-back
+    (:suite feeds :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "a date is read as a time feeds can have or not at all, and a message's is the time it was given")
+  (with-factors ((text (strings :tokens '("Sat," "19" "Dec" "2026" "26" "01:02:03" "GMT" "+0500" "-99:99" "T" "Z"
+                                          "2026-12-19" "2026-12-19T01:02:03Z" "00:60" "999999999999")
+                                :seeds '("Sat, 19 Dec 2026 01:02:03 +0000" "2026-12-19T01:02:03.5+01:00")))
+                 (time (integers 2871763200 6000000000))) ; 1991 to 2090
+    (let ((read (in-time (feed:parse-date text))))
+      (expect (or (null read) (integerp read))))
+    (expect (eql time (feed:parse-date (mail::date-header time))))))
+
+(deftest lists-of-feeds-hold-urls
+    (:suite feeds :trials 5000 :evidence (:max-failure-rate 1/1500)
+     :claim "every feed read from a list has an http URL without white space, no two the same")
+  (with-factors ((text (strings :tokens (list "*" "**" "***" " " ":elfeed:" ":a:b:" "https://a.example/x" "[[" "][" "]]"
+                                              (string #\Newline) "# " "http://b.example/?a=1&b=2")
+                                :seeds (list (format nil "* E :elfeed:~%** [[http://a.example/][A]] :x:~%*** https://b.example/c :y:z:~%")))))
+    (let ((urls (mapcar #'subs:subscription-url (in-time (subs:parse-subscriptions text)))))
+      (expect (every (lambda (url) (cl-ppcre:scan "^https?://\\S+\\z" url)) urls))
+      (expect (= (length urls) (length (remove-duplicates urls :test #'string=)))))))

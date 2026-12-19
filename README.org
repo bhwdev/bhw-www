@@ -17,7 +17,7 @@ Prerequisite(s): [[https://guix.gnu.org/][GNU Guix]], which provides [[http://ww
 the development environment. Production builds it with the host's own Guix
 (see "Deployment").
 
-The code is four parts served by one process, each a group of
+The code is five parts served by one process, each a group of
 package-inferred systems under =src/=:
 
 - =site/= -- the personal website's pages, and the layout every page shares.
@@ -35,6 +35,10 @@ package-inferred systems under =src/=:
   congregation sees; the console jumps to a verse, the refrain or the bridge
   at a key press, and as a musician's page shows the whole song with its
   chords over the words, in the key asked for.
+- =feeds/= -- RSS and Atom feeds as mail, after [[https://github.com/Necoro/feed2imap-go][feed2imap-go]]: the list of
+  feeds (=subscriptions=), the formats (=feed=), an item as a message in a
+  Maildir (=mail=), what was delivered (=database=, a graph-db store), and the
+  thread that polls each feed hourly (=poller=). See "Feeds" below.
 
 =main.lisp= starts them all (=initialize-application=); =store.lisp= is the
 graph-db plumbing the databases share. =acl2/= holds the functions written in
@@ -105,7 +109,7 @@ static HTML file it sends, and links =assets/dark.css= when it applies.
 
    #+begin_src bash
      HOME=/var/lib/bhw-www
-     BHW_WWW_DATA=/var/lib/bhw-www/  # the bot's store, graph-db's system directory
+     BHW_WWW_DATA=/var/lib/bhw-www/  # the bot's store, the feeds, graph-db's system directory
      SSL_CERT_DIR=/etc/ssl/certs
      SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt  # the roots pure-tls trusts (else SSL_CERT_DIR's)
      # and SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, VAN_SCHEDULE_SECRET,
@@ -130,6 +134,30 @@ static HTML file it sends, and links =assets/dark.css= when it applies.
 
    The bible store and Montezuma index are in =/var/local/bhw-www/=.
 
+** Feeds
+
+The feeds are those =<data root>/feeds/feeds.org= lists, in the format of the
+Emacs package elfeed-org: a heading that is a URL, or a link to one, under a
+heading tagged =:elfeed:=. The list is read again every minute; without it
+nothing is polled. Each new item is delivered to the Maildir
+=<data root>/feeds/maildir/= as an HTML message from its feed, whose tags are
+its =Keywords=. On a feed's first poll, items older than 30 days arrive read.
+An item is delivered once: if its text changes, its message is replaced and
+keeps its flags, and if its message was deleted, it stays deleted. A feed that
+has failed 24 times in a row is reported by a message.
+
+Nothing here speaks IMAP: Dovecot serves the Maildir, with no daemon, port or
+password, as the program at the other end of an SSH connection that [[https://isync.sourceforge.io/][mbsync]]
+opens:
+
+#+begin_src text
+  IMAPStore feeds-remote
+  Tunnel "ssh HOST sudo -n -u bhw-www env HOME=/var/lib/bhw-www USER=bhw-www .../libexec/dovecot/imap -c /dev/null -o mail_location=maildir:/var/lib/bhw-www/feeds/maildir"
+#+end_src
+
+Servers without TLS 1.3 cannot be polled (pure-tls has no other). To poll every
+feed at once, through Slynk: =(bhw/feeds/poller:poll-feeds :all t)=.
+
 ** Deployment
 
 A push to =master= deploys. [[file:.github/workflows/deploy.yml][.github/workflows/deploy.yml]] connects to the
@@ -148,7 +176,11 @@ configuration, kept outside this repository. So the host's Guix, not this
 repository, fixes the SBCL and Lisp libraries that production builds with.
 To roll back, as =deploy= (=sudo -u deploy= from root): =guix package
 -p /var/guix/profiles/per-user/deploy/bhw-www --roll-back=, then, as
-root, =herd restart bhw-www=. One-time setup:
+root, =herd restart bhw-www=. A build refuses to open any store while
+graph-db's type registry, =/var/lib/bhw-www/system/type-registry.log=, names a
+package it does not have, so a rollback past the version that added a part with
+a store of its own must first, with the service stopped, delete that part's
+lines there (the feeds': those of =BHW/FEEDS/DATABASE=). One-time setup:
 
 1. On the host, allow a new deploy key in the =deploy= account's authorized
    keys, for the hook only:

@@ -8,7 +8,7 @@
   (:import-from #:flexi-streams)
   (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-signals)
   (:import-from #:usocket)
-  (:import-from #:bhw/http #:*deadline* #:http-request)
+  (:import-from #:bhw/http #:*deadline* #:http-request #:fetch)
   (:documentation
    "Tests for bhw/http: what a request sends and how its reply is read, against
 a server on localhost, and the deadline."))
@@ -124,6 +124,41 @@ list, and the head and body of the request the server received."
   (call-with-server (response "404 Not Found" "no")
                     (lambda (url)
                       (expect-signals error (http-request url)))))
+
+(deftest a-fetch (:suite http)
+  (multiple-value-bind (values head)
+      (call-with-server (response "200 OK" "Marín" "ETag: \"v1\"")
+                        (lambda (url)
+                          (fetch url :user-agent "agent/1" :headers '(("If-None-Match" . "\"v0\"")))))
+    (destructuring-bind (body status headers) values
+      ;; the octets, not the text
+      (expect (equalp (flexi-streams:string-to-octets "Marín" :external-format :utf-8) body))
+      (expect (eql 200 status))
+      (expect (string= "\"v1\"" (cdr (assoc :etag headers)))))
+    (expect (search "User-Agent: agent/1" head))
+    (expect (search "If-None-Match: \"v0\"" head)))
+  ;; a 304 has no body
+  (expect (equal '(nil 304) (subseq (call-with-server (response "304 Not Modified" "") #'fetch) 0 2)))
+  ;; a chunked body
+  (expect (equalp #(97 98 99)
+                  (first (call-with-server
+                          (flexi-streams:string-to-octets
+                           (format nil "~{~A~C~C~}"
+                                   (loop for line in '("HTTP/1.1 200 OK" "Transfer-Encoding: chunked" ""
+                                                       "2" "ab" "1" "c" "0" "")
+                                         append (list line #\Return #\Linefeed)))
+                           :external-format :latin-1)
+                          #'fetch))))
+  ;; too long a body, a body cut short and an error are errors
+  (loop for (reply . options) in (list (list (response "200 OK" "12345") :max-octets 4)
+                                       (list (flexi-streams:string-to-octets
+                                              (format nil "HTTP/1.1 200 OK~AContent-Length: 9~:*~A~:*~Aabc"
+                                                      (coerce '(#\Return #\Linefeed) 'string))
+                                              :external-format :latin-1))
+                                       (list (response "503 Service Unavailable" "")))
+        do (call-with-server reply
+                             (lambda (url)
+                               (expect-signals error (apply #'fetch url options))))))
 
 (deftest the-deadline (:suite http)
   ;; A peer that accepts the connection and never answers: the TLS handshake

@@ -25,17 +25,20 @@
                     (#:plp #:bhw/plp/console)
                     ;; Not called here: named so that the program has
                     ;; LOAD-STAGING, which is run in production over Slynk.
-                    (#:plp-import #:bhw/plp/import))
+                    (#:plp-import #:bhw/plp/import)
+                    (#:feeds-db #:bhw/feeds/database)
+                    (#:feeds #:bhw/feeds/poller))
   (:export #:initialize-application
            #:terminate-application
            #:application-toplevel)
   (:documentation
-   "bhw-www's one process: the personal site, the bible reader and the
-Slack bot, served by one web server: SITE-ACCEPTOR, the Hunchentoot acceptor
-of the fork of CLOG in clog/.
+   "bhw-www's one process: the personal site, the bible reader, the Slack
+bot and the presenter, served by one web server: SITE-ACCEPTOR, the Hunchentoot
+acceptor of the fork of CLOG in clog/; and the feeds, which have no pages.
 
 INITIALIZE-APPLICATION opens each part's database, starts the bot's
-reminder scheduler and the web server, and has each part register its pages;
+reminder scheduler, the feeds' poller and the web server, and has each part
+register its pages;
 SITE-ACCEPTOR answers the bot's endpoints and the colour theme's /theme
 before CLOG sees the request.  Loading the system
 does none of this, so loading has no side effects and the build can save the
@@ -282,8 +285,8 @@ its ETag names the theme too, and it varies with the Cookie header."
 (defun initialize-application (&key (port 8080))
   "Take the host's time zone for the bot's days (the image keeps the one it
 was built in), open the databases, start the Slack bot's reminder scheduler
-and serve the site, the bible reader and the bot's endpoints on PORT, on
-localhost.
+and the feeds' poller, and serve the site, the bible reader and the bot's
+endpoints on PORT, on localhost.
 
 No static root: the files the site serves are under /assets/ (and
 /favicon.ico), and CLOG serves its own; the checkout's other files, its
@@ -297,6 +300,8 @@ source, are not served."
   (bot:start-reminder-scheduler)
   (plp-db:open-database)
   (plp-db:load-config)
+  (feeds-db:open-database)
+  (feeds:start-poller)
   (initialize 'pages:on-index-handler
               :host "127.0.0.1"
               :port port
@@ -330,6 +335,7 @@ Navigate to http://localhost:~A to continue... ~%" port)
   "Stop what INITIALIZE-APPLICATION started and close the databases.
 Idempotent."
   (bot:stop-reminder-scheduler)
+  (feeds:stop-poller)
   (when (or *server* (is-running-p))
     (ignore-errors (shutdown))
     (setf *server* nil))
@@ -337,6 +343,7 @@ Idempotent."
   (bible-db:close-database)
   (bot-db:close-database)
   (plp-db:close-database)
+  (feeds-db:close-database)
   t)
 
 (defun application-toplevel ()

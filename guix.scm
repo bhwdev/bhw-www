@@ -470,6 +470,8 @@ do.")
             sbcl-jzon
             sbcl-local-time
             sbcl-montezuma
+            sbcl-plump
+            sbcl-puri
             sbcl-slynk
             sbcl-trivial-gray-streams
             sbcl-usocket))
@@ -477,8 +479,8 @@ do.")
      (synopsis "Personal web application")
      (description
       "bhw-www is a personal web application: a website, a Douay-Rheims
-Bible reader with search, and a Slack bot that books vans, served by one
-process.")
+Bible reader with search, a Slack bot that books vans, and RSS and Atom feeds
+delivered as mail, served by one process.")
      (license license:agpl3+))))
 
 bhw-www
