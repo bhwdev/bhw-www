@@ -21,7 +21,7 @@
            #:stop-poller)
   (:documentation
    "RSS and Atom feeds as mail, after feed2imap-go: a thread polls the feeds
-that <data-root>/feeds/feeds.org lists (BHW/FEEDS/SUBSCRIPTIONS) and delivers
+that <data-root>/feeds/feeds.scm lists (BHW/FEEDS/SUBSCRIPTIONS) and delivers
 each new item as a message to the Maildir <data-root>/feeds/maildir/, one
 folder for all feeds, with a feed's tags as Keywords.  mbsync fetches it from
 there over SSH, by way of Dovecot.  Without the list, nothing is polled.
@@ -54,8 +54,8 @@ days are delivered as read.")
 puzzle that only a browser can solve.")
 
 (defun list-file ()
-  "The list of feeds, <data-root>/feeds/feeds.org."
-  (uiop:subpathname (db:feeds-directory) "feeds.org"))
+  "The list of feeds, <data-root>/feeds/feeds.scm."
+  (uiop:subpathname (db:feeds-directory) "feeds.scm"))
 
 (defun maildir ()
   "The Maildir the items are delivered to."
@@ -254,11 +254,32 @@ never."
     (or (null source)
         (>= (- now (db:checked-of source)) *interval*))))
 
+(defvar *subscriptions* '()
+  "The SUBSCRIPTIONs of the list as it last read.")
+
+(defvar *list-problem* nil
+  "Why the list last did not read, or NIL.")
+
+(defun subscriptions ()
+  "The SUBSCRIPTIONs of the list.  When it does not read, those it had when
+it last did: a list sent with a paren missing does not stop the polls.  The
+problem is logged once."
+  (handler-case
+      (prog1 (setf *subscriptions*
+                   (subs:parse-subscriptions
+                    (uiop:read-file-string (list-file) :external-format :utf-8)))
+        (setf *list-problem* nil))
+    (error (condition)
+      (let ((problem (princ-to-string condition)))
+        (unless (equal problem *list-problem*)
+          (setf *list-problem* problem)
+          (log-line "the list does not read, the one before is polled: ~A" problem)))
+      *subscriptions*)))
+
 (defun poll-feeds (&key all)
   "Poll the feeds of the list that are due, or, with ALL, every one."
   (when (probe-file (list-file))
-    (dolist (subscription (subs:parse-subscriptions
-                           (uiop:read-file-string (list-file) :external-format :utf-8)))
+    (dolist (subscription (subscriptions))
       (when (or all (due-p subscription (get-universal-time)))
         (poll-feed subscription)
         (sleep *pause*)))))

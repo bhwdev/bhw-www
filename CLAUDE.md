@@ -33,11 +33,13 @@ systems under `src/`:
   The console and the screen draw a change to their room in their own page's
   thread (`clog:post` from `live`'s subscriber), and unsubscribe in a close
   hook; the screen's clock is a `clog:schedule` timer.
-- `feeds/` -- RSS and Atom feeds as mail, with no pages: the list, an Org file
-  in elfeed-org's format (`subscriptions`), the formats, read with Plump
-  (`feed`), an item as a message and its Maildir (`mail`), the graph-db store
-  of what was delivered (`database`), and the thread that polls (`poller`).
-  The list is `<data root>/feeds/feeds.org`, which is private, so not in the
+- `feeds/` -- RSS and Atom feeds as mail, with no pages: the list,
+  s-expressions read with `*read-eval*` off (`subscriptions`; the laptop's
+  Emacs reads the same file, so its form changes in both), the formats, read
+  with Plump (`feed`), an item as a message and its Maildir (`mail`), the
+  graph-db store of what was delivered (`database`), and the thread that polls
+  (`poller`, which keeps the last list that read while a new one does not).
+  The list is `<data root>/feeds/feeds.scm`, which is private, so not in the
   repository, and without which nothing is polled: the laptop's `feeds-sync`
   job copies it there over SSH and fetches `<data root>/feeds/maildir/` with
   mbsync, through Dovecot's `imap` on the host. An item's message is named by a

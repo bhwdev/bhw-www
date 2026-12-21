@@ -1060,12 +1060,16 @@ other, or NIL."
       (expect (or (null read) (integerp read))))
     (expect (eql time (feed:parse-date (mail::date-header time))))))
 
-(deftest lists-of-feeds-hold-urls
+(deftest lists-of-feeds-read-or-are-refused
     (:suite feeds :trials 5000 :evidence (:max-failure-rate 1/1500)
-     :claim "every feed read from a list has an http URL without white space, no two the same")
-  (with-factors ((text (strings :tokens (list "*" "**" "***" " " ":elfeed:" ":a:b:" "https://a.example/x" "[[" "][" "]]"
-                                              (string #\Newline) "# " "http://b.example/?a=1&b=2")
-                                :seeds (list (format nil "* E :elfeed:~%** [[http://a.example/][A]] :x:~%*** https://b.example/c :y:z:~%")))))
-    (let ((urls (mapcar #'subs:subscription-url (in-time (subs:parse-subscriptions text)))))
-      (expect (every (lambda (url) (cl-ppcre:scan "^https?://\\S+\\z" url)) urls))
-      (expect (= (length urls) (length (remove-duplicates urls :test #'string=)))))))
+     :claim "a list reads as its feeds, each a URL once, or is refused with an error")
+  (with-factors ((text (strings :tokens (list "(" ")" "group" "feed" " " "()" "(a b)" "\"G\"" "#." ";"
+                                              "\"https://a.example/x\"" "\"http://b.example/?a=1&b=2\""
+                                              (string #\Newline))
+                                :seeds (list (format nil "(group \"G\" (a) \"https://a.example/x\"~%  (group \"H\" (b) (feed \"http://b.example/\" \"B\")))~%\"https://c.example/\"~%")))))
+    (let ((urls (in-time (handler-case (mapcar #'subs:subscription-url
+                                               (subs:parse-subscriptions text))
+                           (error () :refused)))))
+      (expect (or (eq urls :refused)
+                  (and (every #'stringp urls)
+                       (= (length urls) (length (remove-duplicates urls :test #'string=)))))))))

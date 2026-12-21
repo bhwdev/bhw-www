@@ -3,7 +3,6 @@
 
 (uiop:define-package #:bhw/feeds/subscriptions
   (:use #:common-lisp)
-  (:import-from #:cl-ppcre)
   (:export #:subscription
            #:make-subscription
            #:subscription-url
@@ -11,44 +10,56 @@
            #:subscription-tags
            #:parse-subscriptions)
   (:documentation
-   "The list of feeds: an Org file as the Emacs package elfeed-org reads it,
-so that one file serves both."))
+   "The list of feeds: s-expressions, which the laptop's Emacs reads too
+(guix.org's Feeds, in bhw-rig).  An entry is a feed, its URL or (feed URL
+TITLE), or a group of entries, (group NAME (TAG ...) ENTRY ...)."))
 
 (in-package #:bhw/feeds/subscriptions)
 
 (defstruct subscription
   "A feed to follow: its URL, the TITLE the list gives it, or NIL, and its
-TAGS, the outermost heading's first."
+TAGS, the outermost group's first."
   url title tags)
 
-(defun heading-feed (text)
-  "The URL and title of the feed that TEXT, a heading's, names, or NIL: a bare
-URL, or an Org link to one, whose description is the title."
-  (cl-ppcre:register-groups-bind (target title url)
-      ("^(?:\\[\\[(https?://[^\\]\\s]+)\\](?:\\[([^\\]]*)\\])?\\]|(https?://\\S+))" text)
-    (values (or target url) (and (plusp (length title)) title))))
-
 (defun parse-subscriptions (text)
-  "The SUBSCRIPTIONs in TEXT, an Org document: each heading that is a URL, or
-a link to one, under a heading tagged :elfeed:.  A feed has its heading's tags
-and those of the headings above it, but for that one.  A URL listed twice is
-one feed, with the tags of its first heading."
-  (let ((above '())                     ; (level . tags) of the headings open here
-        (subscriptions '()))
-    (dolist (line (cl-ppcre:split "\\r?\\n" text))
-      (cl-ppcre:register-groups-bind (stars heading tags)
-          ("^(\\*+)\\s+(.*?)(?:\\s+:(\\S+):)?\\s*$" line)
-        (let ((level (length stars)))
-          (setf above (cons (cons level (and tags (cl-ppcre:split ":" tags)))
-                            (member level above :key #'car :test #'>)))
-          (let ((tags (remove-duplicates (loop for (nil . tags) in (reverse above)
-                                               append tags)
-                                         :test #'string= :from-end t)))
-            (when (member "elfeed" tags :test #'string=)
-              (multiple-value-bind (url title) (heading-feed heading)
-                (when url
-                  (push (make-subscription :url url :title title
-                                           :tags (remove "elfeed" tags :test #'string=))
-                        subscriptions))))))))
+  "The SUBSCRIPTIONs of TEXT, the list: every feed in it, in its order, with
+the tags of the groups it is in, the outermost's first.  A URL listed twice
+is one feed, as it is first.  Nothing in TEXT is evaluated.  An error when
+it does not read whole, or has an entry that is neither a feed nor a group."
+  (let ((subscriptions '()))
+    (labels ((proper-list-p (object)
+               (and (listp object) (null (cdr (last object)))))
+             (walk (entry tags)
+               (cond ((stringp entry)
+                      (push (make-subscription :url entry :tags tags) subscriptions))
+                     ((and (proper-list-p entry) (eq (first entry) 'feed)
+                           (stringp (second entry))
+                           (or (null (cddr entry))
+                               (and (stringp (third entry)) (null (cdddr entry)))))
+                      (push (make-subscription :url (second entry)
+                                               :title (and (plusp (length (third entry)))
+                                                           (third entry))
+                                               :tags tags)
+                            subscriptions))
+                     ((and (proper-list-p entry) (eq (first entry) 'group)
+                           (stringp (second entry))
+                           (cddr entry)
+                           (proper-list-p (third entry))
+                           (every #'symbolp (third entry)))
+                      (let ((tags (remove-duplicates
+                                   (append tags (mapcar (lambda (tag)
+                                                          (string-downcase (symbol-name tag)))
+                                                        (third entry)))
+                                   :test #'string= :from-end t)))
+                        (dolist (child (cdddr entry))
+                          (walk child tags))))
+                     (t (error "Not a feed or a group: ~S" entry)))))
+      (with-input-from-string (in text)
+        (with-standard-io-syntax
+          (let ((*read-eval* nil)
+                (*package* (find-package '#:bhw/feeds/subscriptions)))
+            (loop for entry = (read in nil in)
+                  until (eq entry in)
+                  do (walk entry '()))))))
     (remove-duplicates (nreverse subscriptions)
                        :key #'subscription-url :test #'string= :from-end t)))

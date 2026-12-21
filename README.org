@@ -136,10 +136,21 @@ static HTML file it sends, and links =assets/dark.css= when it applies.
 
 ** Feeds
 
-The feeds are those =<data root>/feeds/feeds.org= lists, in the format of the
-Emacs package elfeed-org: a heading that is a URL, or a link to one, under a
-heading tagged =:elfeed:=. The list is read again every minute; without it
-nothing is polled. Each new item is delivered to the Maildir
+The feeds are those =<data root>/feeds/feeds.scm= lists, s-expressions, read
+with nothing evaluated: each entry a feed, its URL as a string or
+=(feed URL TITLE)=, or a group of entries, =(group NAME (TAG ...) ENTRY ...)=,
+whose tags its feeds take, the outermost group's first:
+
+#+begin_src lisp
+  (group "Science" (sci)
+    "https://example.org/feed.xml"
+    (group "Emacs" (emacs)
+      (feed "https://example.org/emacs.xml" "An Emacs blog")))
+#+end_src
+
+The list is read again every minute; without it nothing is polled, and while
+it does not read (a paren missing), the list it last read is, and the log says
+why once. Each new item is delivered to the Maildir
 =<data root>/feeds/maildir/= as an HTML message from its feed, whose tags are
 its =Keywords=. On a feed's first poll, items older than 30 days arrive read.
 An item is delivered once: if its text changes, its message is replaced and

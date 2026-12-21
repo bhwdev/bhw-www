@@ -32,29 +32,42 @@ answers from a table."))
 
 (deftest the-list-of-feeds (:suite feeds)
   (let ((subscriptions (subs:parse-subscriptions
-                        "* Elfeed :elfeed:
-https://example.org/not-a-heading
-** News :news:
-*** [[http://example.org/a?x=1&y=2][The A]]
-# *** https://example.org/commented-out
-** Science & Technology :sci:
-*** https://example.org/b.xml
-*** Emacs :emacs:sci:
-**** https://example.org/c.xml  :extra:
-*** https://example.org/a-b:c.xml
-** [[https://example.org/d][]]
-** https://example.org/b.xml
-* Elsewhere
-** https://example.org/not-a-feed
+                        ";; Comments are not entries.
+(group \"News\" (news)
+  (feed \"http://example.org/a?x=1&y=2\" \"The A\")
+  ;; \"https://example.org/commented-out\"
+  )
+(group \"Science & Technology\" (sci)
+  \"https://example.org/b.xml\"
+  (group \"Emacs\" (emacs sci)
+    (feed \"https://example.org/c.xml\"))
+  \"https://example.org/a-b:c.xml\")
+(group \"AC/DC\" ()
+  (feed \"https://example.org/d\" \"\"))
+\"https://example.org/b.xml\"
+\"https://example.org/e\"
 ")))
     (expect-equal '(("http://example.org/a?x=1&y=2" "The A" ("news"))
                     ("https://example.org/b.xml" nil ("sci"))
-                    ("https://example.org/c.xml" nil ("sci" "emacs" "extra"))
+                    ("https://example.org/c.xml" nil ("sci" "emacs"))
                     ("https://example.org/a-b:c.xml" nil ("sci"))
-                    ("https://example.org/d" nil ()))
+                    ("https://example.org/d" nil ())
+                    ("https://example.org/e" nil ()))
                   (loop for s in subscriptions
                         collect (list (subs:subscription-url s) (subs:subscription-title s)
                                       (subs:subscription-tags s))))))
+
+(deftest lists-that-do-not-read (:suite feeds)
+  ;; A paren missing, one too many; no tags; a title not a string; not an
+  ;; entry; a feed only #. would make, which is not evaluated.
+  (dolist (text '("(group \"News\" (news)
+  \"http://example.org/a\""
+                  "(group \"News\" (news) \"http://example.org/a\"))"
+                  "(group \"News\" \"http://example.org/a\")"
+                  "(feed \"http://example.org/a\" title)"
+                  "(group \"News\" (news) 42)"
+                  "#.\"http://example.org/a\""))
+    (expect-signals error (subs:parse-subscriptions text))))
 
 ;;; Feeds
 
@@ -487,6 +500,8 @@ answering from *SITE*, MAILDIR being the Maildir."
 (deftest the-sweep (:suite feeds)
   (with-feeds (maildir)
     (let ((poller::*pause* 0)
+          (poller::*subscriptions* '())
+          (poller::*list-problem* nil)
           (asked '()))
       (setf *site* (lambda (url headers)
                      (declare (ignore headers))
@@ -496,7 +511,7 @@ answering from *SITE*, MAILDIR being the Maildir."
       (poller:poll-feeds)
       (expect-equal '() asked)
       (with-open-file (out (poller:list-file) :direction :output)
-        (format out "* F :elfeed:~%** https://example.org/a~%** https://example.org/b~%"))
+        (format out "(group \"F\" () \"https://example.org/a\" \"https://example.org/b\")~%"))
       (poller:poll-feeds)
       (expect-equal '("https://example.org/b" "https://example.org/a") asked)
       ;; polled just now, they are not due
@@ -505,7 +520,15 @@ answering from *SITE*, MAILDIR being the Maildir."
       (let ((poller::*interval* 0))
         (poller:poll-feeds))
       (expect (= 4 (length asked)))
-      (expect (= 2 (length (names maildir "new/")))))))
+      (expect (= 2 (length (names maildir "new/"))))
+      ;; a list that does not read: the one before is polled
+      (with-open-file (out (poller:list-file) :direction :output :if-exists :supersede)
+        (format out "(group \"F\" () \"https://example.org/c\"~%"))
+      (let ((poller::*interval* 0))
+        (poller:poll-feeds))
+      (expect (= 6 (length asked)))
+      (expect (not (member "https://example.org/c" asked :test #'string=)))
+      (expect (stringp poller::*list-problem*)))))
 
 (deftest the-poller-starts-and-stops (:suite feeds)
   (with-feeds (maildir)
