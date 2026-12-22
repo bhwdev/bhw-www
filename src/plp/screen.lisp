@@ -10,7 +10,11 @@
                 #:request-path #:schedule #:set-on-click #:set-on-key-down #:style
                 #:title)
   (:import-from #:bhw/site/layout #:escape-html)
+  (:import-from #:bhw/plp/chart #:font-size #:slide-html #:image-url)
+  (:import-from #:bhw/plp/session #:footer-clock)
   (:local-nicknames (#:song #:bhw/plp/song)
+                    (#:session #:bhw/plp/session)
+                    (#:local #:bhw/plp/local)
                     (#:live #:bhw/plp/live))
   (:export #:path-code
            #:setup-page
@@ -36,7 +40,9 @@ is driven without the console.
 The size of the type is worked out here from the slide, the page running no
 script that could measure it: FONT-SIZE.  The one thing asked of the browser
 is its clock's offset from UTC (TIMEZONE-OFFSET), without which the server
-cannot tell the time where the screen hangs."))
+cannot tell the time where the screen hangs.
+
+Without the server the page is BHW/PLP/LOCAL's."))
 
 (in-package #:bhw/plp/screen)
 
@@ -63,38 +69,11 @@ search engines from indexing it."
 did not say.  The browser tells it when the page connects."
   (client-timezone-offset body))
 
-(defun font-size (lines)
-  "The CSS font-size at which LINES fill the screen: the smaller of what
-its longest line allows across and what the number of lines allows down.
-A letter is taken to be six tenths as wide as it is tall (bold Verdana,
-the widest of the stylesheet's faces, averages a little under that), and a
-line to take a height and a quarter; the slide is left nine tenths of the
-width and seven tenths of the height.  A line of wide letters that is set
-longer than that all the same wraps (the stylesheet) and is not cut."
-  (let ((characters (max 14 (reduce #'max lines :key #'length :initial-value 0)))
-        (count (max 2 (length lines))))
-    (format nil "min(~,2Fvw, ~,2Fvh)" (/ 150 characters) (/ 56 count))))
-
-(defun slide-html (slide)
-  "The lines of SLIDE as HTML, one div each."
-  (format nil "~{<div class='plp-line'>~A</div>~}"
-          (mapcar #'escape-html (song:slide-lines slide))))
-
 (defun footer-credit (song)
   "What the lower right corner says of SONG: its title and its writers."
   (if song
-      (format nil "~A~@[ · ~A~]" (song:song-title song) (song:song-writers song))
+      (session:credit-text (song:song-title song) (song:song-writers song))
       ""))
-
-(defun footer-clock (now end-time offset)
-  "What the lower left corner says at NOW: the time, and what is left until
-END-TIME if that is to come."
-  (format nil "~A~@[ · ~A~]" (live:clock-text now offset)
-          (live:countdown-text now end-time)))
-
-(defun image-url (name)
-  "The address of the waiting image NAME."
-  (format nil "/plp-images/~A" name))
 
 (defun handle-key (room event)
   "Do what the keyboard EVENT asks of ROOM; a key held with Ctrl, Alt or
@@ -129,6 +108,7 @@ Meta is the browser's.  Returns true when the key was one of the map's."
                                (inner-html left) (escape-html text)))))
                    (draw (what)
                      (declare (ignore what))
+                     (local:tell body room)
                      (let* ((state (live:snapshot room))
                             (slide (getf state :slide))
                             (song (getf state :song))
@@ -157,6 +137,7 @@ Meta is the browser's.  Returns true when the key was one of the map's."
                                     ""))))
                        (draw-clock))))
             (draw :song)
+            (local:take-back body room)
             (set-on-key-down body (lambda (object event)
                                     (declare (ignore object))
                                     (handle-key room event)))

@@ -8,6 +8,7 @@
   (:import-from #:cl-ppcre)
   (:import-from #:hunchentoot)
   (:import-from #:clog)
+  (:import-from #:clog-local)
   (:import-from #:flexi-streams)
   (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-equal #:with-factors
                 #:integers #:one-of)
@@ -549,7 +550,8 @@ not a text message; NIL at end of file."
                                         'hunchentoot:one-thread-per-connection-taskmaster
                                         :max-thread-count 3 :max-accept-count 4)))
     (unwind-protect
-         (clog-server-tests)
+         (progn (clog-server-tests)
+                (local-pages-tests))
       (clog:shutdown)
       (setf conn:*log-level* level
             conn:*reconnect-delay* delay
@@ -691,6 +693,75 @@ not a text message; NIL at end of file."
   (let ((payload (make-array length :element-type '(unsigned-byte 8))))
     (dotimes (i length payload)
       (setf (aref payload i) (mod (+ fill (* 7 i)) 256)))))
+
+(clog-local:define-local-function no-state (environment)
+  (declare (ignore environment))
+  nil)
+
+(clog-local:define-local-function no-change (event state page data environment)
+  (declare (ignore event data environment))
+  (list state page))
+
+(clog-local:define-local-function no-parts (state page data environment)
+  (declare (ignore state page data environment))
+  nil)
+
+(defun next-of (stream part)
+  "The next message from the server on STREAM that has PART; NIL if none of
+the next twenty has."
+  (loop repeat 20
+        for text = (next-text stream)
+        while text
+        when (search part text) return text))
+
+(defun local-pages-tests ()
+  (conn:serve-locally (list (clog-local:make-local-page
+                             :path "/kept" :title "Kept" :shell "<p id='x'></p>" :data "/kept.json"
+                             :styles '("/css/w3.css") :start 'no-state :update 'no-change
+                             :view 'no-parts))
+                      :files '("/a.png") :scope "/kept")
+  ;; the route's pages, and only they, load its script
+  (clog:set-on-new-window
+   (lambda (body)
+     (clog:local-state body '(:n 1) :version "v")
+     (clog:set-on-local body (lambda (base mine age page)
+                               (clog:create-div body :content (format nil "~S" (list base mine age page)))
+                               (lambda () '(:n 2)))))
+   :path "/kept")
+  (let* ((page (nth-value 1 (http-get "/kept")))
+         (script (first (cl-ppcre:all-matches-as-strings "/js/local\\.[0-9a-f]{16}\\.js" page))))
+    (expect script)
+    (expect (not (search "/js/local." (nth-value 1 (http-get "/")))))
+    (multiple-value-bind (status body) (http-get script)
+      (expect (= 200 status))
+      (expect (search "const f_no_change=" body))
+      (expect (search "path:\"/kept\"" body)))
+    (multiple-value-bind (status body headers) (http-get "/clog-worker.js")
+      (expect (= 200 status))
+      (expect (member "Service-Worker-Allowed: /kept" headers :test #'string-equal))
+      (expect (search (format nil "PAGES=[\"/kept\"]||[],DATA=[\"/kept.json\"]||[],FILES=[\"~A\",\"~A\",~
+\"/css/w3.css\",\"/a.png\"]"
+                              (conn:boot-script-path) script)
+                      body))))
+  ;; what a page says when it comes back reaches its handler, and is answered
+  (let* ((socket (open-websocket :query "p=/kept")) (stream (usocket:socket-stream socket)))
+    (unwind-protect
+         (progn
+           (expect (next-of stream "clog_local.sync([\\\":n\\\",1],null,\\\"v\\\")"))
+           (send-text stream "L:[\"r1\",[\":n\",1],[\":n\",5],3,null]")
+           (expect (next-of stream ":n") "read as a value")
+           (expect (next-of stream "clog_local.ack(\\\"r1\\\",[\\\":n\\\",2])"))
+           ;; what is no value is ignored
+           (send-text stream "L:[\"r2\"")
+           (send-text stream "L:[\"r3\"]")
+           (expect (next-of stream "clog_local.ack(\\\"r3\\\"")))
+      (usocket:socket-close socket)))
+  ;; a page that keeps no state is the server's at once
+  (let* ((socket (open-websocket :query "p=/")) (stream (usocket:socket-stream socket)))
+    (unwind-protect
+         (progn (send-text stream "L:[\"r1\",null,null,null,null]")
+                (expect (next-of stream "clog_local.ack(null,null)")))
+      (usocket:socket-close socket))))
 
 (deftest frames-of-any-length-both-ways
     (:suite clog :trials 600 :evidence (:max-failure-rate 1/200)

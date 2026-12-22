@@ -669,6 +669,48 @@ in, and its device pixel ratio, as three values; NIL for what it did not say."
           (let ((ratio (request-value clog-obj :pixel-ratio)))
             (and ratio (parse-double ratio)))))
 
+;;;;;;;;;;;;;;;;;;;
+;; local-state   ;;
+;;;;;;;;;;;;;;;;;;;
+
+(defun local-state (clog-obj shared &key page version)
+  "Tell CLOG-OBJ's page, of a route that has a local page
+\(CLOG-CONNECTION:SERVE-LOCALLY), that its state is SHARED now, and its own
+part PAGE unless that is NIL: what it goes on from when it loses the server.
+VERSION is that of the data its functions read, which it gets again when it
+has another."
+  (js-execute clog-obj (format nil "clog_local&&clog_local.sync(~A,~A,~A)"
+                               (clog-local:value-text shared)
+                               (clog-local:value-text page)
+                               (clog-local:value-text version))))
+
+(defun set-on-local (clog-obj handler)
+  "Have HANDLER called when CLOG-OBJ's page has the server again, or first
+has it: with the state the page was last told (LOCAL-STATE), or NIL; what the
+state has become there, or NIL; how many seconds ago it last changed there, or
+NIL if it has not since; and the page's own part.  They are as CLOG-LOCAL:READ-VALUE reads them, and may be any value
+at all, since the browser sends them.  HANDLER takes over what it will and
+returns a function of no arguments that gives the state, which the page is
+told once what HANDLER had posted (POST) is done; from then on the page is
+the server's again."
+  (setf (gethash "clog-local" (connection-data clog-obj))
+        (lambda (text)
+          (let ((value (handler-case (clog-local:read-value text)
+                         (error (condition)
+                           (clog-connection:log-message
+                            :warning "A page's state was not read: ~A" condition)
+                           nil))))
+            (when (and (consp value) (stringp (first value)))
+              (destructuring-bind (revision &optional base mine changed page &rest more) value
+                (declare (ignore more))
+                (let ((state (funcall handler base mine changed page)))
+                  (post clog-obj
+                        (lambda ()
+                          (js-execute clog-obj
+                                      (format nil "clog_local&&clog_local.ack(~A,~A)"
+                                              (clog-local:value-text revision)
+                                              (clog-local:value-text (funcall state)))))))))))))
+
 ;;;;;;;;;;;;;;;;;;
 ;; set-on-event ;;
 ;;;;;;;;;;;;;;;;;;

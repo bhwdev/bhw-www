@@ -35,6 +35,8 @@ package-inferred systems under =src/=:
   congregation sees; the console jumps to a verse, the refrain or the bridge
   at a key press, and as a musician's page shows the whole song with its
   chords over the words, in the key asked for.
+  It goes on without a connection (=local=), as many a chapel has none: see
+  "Presenting without a connection" below.
 - =feeds/= -- RSS and Atom feeds as mail, after [[https://github.com/Necoro/feed2imap-go][feed2imap-go]]: the list of
   feeds (=subscriptions=), the formats (=feed=), an item as a message in a
   Maildir (=mail=), what was delivered (=database=, a graph-db store), and the
@@ -59,6 +61,30 @@ included, runs a script of the site's own: what moves on the index page is
 CSS, and the colour theme is a cookie that the navbar's toggle sets by
 posting to =/theme=. CLOG reads it for its pages; the file server writes it into each
 static HTML file it sends, and links =assets/dark.css= when it applies.
+
+** Presenting without a connection
+
+A browser that has opened a console or a screen once, with a connection, has
+what it needs to present without one; the console's bar says "✓ works offline"
+when that is so (over HTTPS, or on localhost: browsers allow the service worker
+nowhere else). From then on:
+
+- When the connection drops, the console and the screen go on by themselves, at
+  once if the socket closes and after a second and a half if it only goes
+  silent. Every song can be searched for, shown and transposed, the setlist
+  changed and any saved one loaded.
+- The pages open without a connection too: =/plp= offers the last console, and
+  a console or a screen opened again shows what it last did.
+- A console and a screen in the same browser, one on the projector, follow each
+  other. Those on different devices cannot without a network between them: each
+  goes on alone.
+- Saving and deleting, and the form for a song, wait for the connection.
+- When it is back the room takes in what was done, and if it was changed from
+  another device meanwhile, the later change of each part counts.
+
+So before going where there is none: open the console and the screen on the
+machine that will be used, load the setlist, and see that the bar says it is
+ready.
 
 1. Clone the repository and enter the development environment,
 

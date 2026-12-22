@@ -13,12 +13,16 @@
                 #:set-on-click #:set-on-input #:set-on-key-down #:set-on-new-window
                 #:style #:tab-index #:text-value #:url #:value)
   (:import-from #:bhw/site/layout #:escape-html)
+  (:import-from #:bhw/plp/chart
+                #:card-html #:chart-card-html #:chart-font-size #:chord-line-html
+                #:slide-html #:tag-text)
   (:import-from #:bhw/plp/screen
-                #:handle-key #:on-screen #:path-code #:setup-page #:slide-html
-                #:timezone-offset)
+                #:handle-key #:on-screen #:path-code #:setup-page #:timezone-offset)
+  (:import-from #:bhw/plp/session #:row-step)
   (:local-nicknames (#:song #:bhw/plp/song)
                     (#:db #:bhw/plp/database)
-                    (#:live #:bhw/plp/live))
+                    (#:live #:bhw/plp/live)
+                    (#:local #:bhw/plp/local))
   (:export #:*terms*
            #:*card-columns*
            #:row-step
@@ -66,7 +70,11 @@ What the console has to say, it says in a box over the page, which is also
 where it asks before it deletes.
 
 Anyone can present.  Saving a setlist or a song's text, and deleting one,
-asks for the passphrase (BHW/PLP/DATABASE:AUTHORIZED-P)."))
+asks for the passphrase (BHW/PLP/DATABASE:AUTHORIZED-P).
+
+A console that loses the server goes on as BHW/PLP/LOCAL's, without the form
+and the saving; the elements with a data-do attribute say what a click on
+them asks, for a click the server never answered."))
 
 (in-package #:bhw/plp/console)
 
@@ -100,7 +108,7 @@ The refrain
   "What the song text has under its headers when a new song is given no
 words.")
 
-(defparameter *card-columns* 3
+(defparameter *card-columns* (local:card-columns)
   "How many cards stand in a row of the middle pane.")
 
 (defparameter *max-song-text* 32768
@@ -120,16 +128,6 @@ SEARCH-SONGS looks for each word of a query in every song.")
       (subseq text 0 limit)
       text))
 
-(defun row-step (index count columns direction)
-  "The index of the card above (DIRECTION -1) or below (1) the INDEXth of
-COUNT cards in rows of COLUMNS: under a card that has none below it but a
-row is left, the last card; INDEX itself where there is no row to go to."
-  (let ((target (+ index (* direction columns))))
-    (cond ((< target 0) index)
-          ((< target count) target)
-          ((< (floor index columns) (floor (1- count) columns)) (1- count))
-          (t index))))
-
 (defun on-front (body)
   "/plp: the terms, and a button that opens a console on a new room."
   (setup-page body "Praise lyrics")
@@ -144,113 +142,11 @@ row is left, the last card; INDEX itself where there is no row to go to."
                     (setf (url (location body))
                           (format nil "/plp/console/~A" (live:new-code)))))))
 
-(defun card-html (slide)
-  "The inside of the card of SLIDE: its key and name, and its lines."
-  (format nil "<div class='plp-card-label'><kbd>~A</kbd>~A~A</div>~A"
-          (escape-html (song:slide-group slide))
-          (escape-html (song:slide-label slide))
-          (if (> (song:slide-of slide) 1)
-              (format nil " (~D/~D)" (song:slide-part slide) (song:slide-of slide))
-              "")
-          (slide-html slide)))
-
-(defun chord-line-html (line chords &key (semitones 0) flats)
-  "LINE as HTML with CHORDS, a list of (offset . chord), over it, each
-SEMITONES higher (BHW/PLP/SONG:TRANSPOSE-CHORD): the line is cut where a
-chord stands, and each piece carries its chord above it."
-  (if (null chords)
-      (format nil "<div class='plp-line'>~A</div>" (escape-html line))
-      (let ((places '()))
-        ;; Chords at one place stand side by side.
-        (dolist (chord (stable-sort (copy-list chords) #'< :key #'car))
-          (let ((at (max 0 (min (car chord) (length line))))
-                (name (song:transpose-chord (cdr chord) semitones :flats flats)))
-            (if (and places (= at (car (first places))))
-                (setf (cdr (first places)) (format nil "~A ~A" (cdr (first places)) name))
-                (push (cons at name) places))))
-        (setf places (nreverse places))
-        (with-output-to-string (out)
-          (write-string "<div class='plp-line plp-chorded'>" out)
-          (when (plusp (car (first places)))
-            (format out "<span class='plp-seg'>~A</span>"
-                    (escape-html (subseq line 0 (car (first places))))))
-          (loop for ((at . name) next) on places
-                for text = (subseq line at (if next (car next) (length line)))
-                do (format out "<span class='plp-seg'><span class='plp-chord'>~A</span>~A</span>"
-                           (escape-html name)
-                           (if (string= text "") "&nbsp;" (escape-html text))))
-          (write-string "</div>" out)))))
-
-(defun chart-card-html (slide &key (semitones 0) flats)
-  "The inside of the card of SLIDE on a musician's page: its key and name,
-and its lines with their chords over them."
-  (format nil "<div class='plp-card-label'><kbd>~A</kbd>~A~A</div>~{~A~}"
-          (escape-html (song:slide-group slide))
-          (escape-html (song:slide-label slide))
-          (if (> (song:slide-of slide) 1)
-              (format nil " (~D/~D)" (song:slide-part slide) (song:slide-of slide))
-              "")
-          (loop with chords = (song:slide-chords slide)
-                for line in (song:slide-lines slide)
-                collect (chord-line-html line (pop chords)
-                                         :semitones semitones :flats flats))))
-
-(defun chart-font-size (slides &key (max-columns 5))
-  "The CSS font-size at which the cards of SLIDES (CHART-CARD-HTML) fill a
-musician's page without being scrolled, and as a second value the width of a
-column of them in em.
-
-The cards stand in columns the browser makes as many of as that width fits,
-and no card is cut.  For each number of columns up to MAX-COLUMNS the size
-is the smaller of what the page's width allows that many columns and what
-its height allows the tallest of them, the cards shared out in order as
-evenly as they go; the size is the largest of those, so that a wide page
-sets a long song in more columns than a tall one.  A letter is taken to be
-half its height wide, a line of words a height and a quarter tall, a line
-of chords a height, and the page to leave 96 hundredths of its width and 88
-of its height to the cards.  The page running no script, none of
-that is measured: a song set too large by it is scrolled."
-  (let* ((width (+ 2
-                   (* 0.5
-                      (reduce #'max
-                              (loop for slide in slides
-                                    append (loop with chords = (song:slide-chords slide)
-                                                 for line in (song:slide-lines slide)
-                                                 collect (max (length line)
-                                                              (loop for (nil . chord) in (pop chords)
-                                                                    sum (1+ (length chord))))))
-                              :initial-value 12))))
-         (heights (loop for slide in slides
-                        collect (+ 2.4
-                                   (loop with chords = (song:slide-chords slide)
-                                         for nil in (song:slide-lines slide)
-                                         sum (if (pop chords) 2.25 1.25)))))
-         (count (length heights)))
-    (labels ((tallest (heights columns)
-               ;; The height of the tallest of COLUMNS columns of HEIGHTS.
-               (if (or (= columns 1) (null (rest heights)))
-                   (reduce #'+ heights)
-                   (loop for rest on heights
-                         for sum = (first rest) then (+ sum (first rest))
-                         minimize (max sum (if (rest rest)
-                                               (tallest (rest rest) (1- columns))
-                                               0))))))
-      (values
-       (format nil "clamp(0.7rem, max(~{min(~,2Fvw, ~,2Fvh)~^, ~}), 2.6rem)"
-               (loop for columns from 1 to (max 1 (min max-columns count))
-                     append (list (/ 96 (* columns (+ width 1)))
-                                  (/ 88 (max 1 (tallest heights columns))))))
-       width))))
-
 (defun song-title (id)
   "The title of the song ID, or ID itself when the store has no such song."
   (or (getf (find id (db:catalog) :key (lambda (entry) (getf entry :id)) :test #'string=)
             :title)
       id))
-
-(defun tag-text (tag)
-  "TAG, (category name note), as it is written and offered: mass=Communion."
-  (format nil "~(~A~)=~A" (first tag) (second tag)))
 
 (defun read-tag (text known)
   "The tag that TEXT names among KNOWN, the tags there are: one of them by
@@ -278,6 +174,7 @@ cannot tell which is meant."
                         (create-span bar :class "plp-code" :content (live:room-code room))
                         (create-a bar :link (format nil "/plp/screen/~A" (live:room-code room))
                                       :content "Open the screen" :target "_blank")))
+         (ready (create-span bar :class "plp-ready" :content "✓ works offline"))
          (black (create-button bar :content "Black" :class "plp-keep"))
          (waiting (create-button bar :content "Waiting"))
          (footer (create-button bar :content "Footer"))
@@ -384,7 +281,7 @@ cannot tell which is meant."
          ;; The song text that Save last held back as likely in the store
          ;; already: Save on the same text again stores it.
          (doubted nil))
-    (declare (ignore screen-link))
+    (declare (ignore screen-link ready))
     (create-div root :class "plp-keys" :content *key-help*)
     ;; The fields' values are kept here as they change in the browser, so that
     ;; reading one asks it nothing.
@@ -404,6 +301,9 @@ cannot tell which is meant."
           (place-holder new-order) "Order: 1 R 2 R (empty: as written)"
           (place-holder tag-input) "Add a tag: its name, or category=name for a new one"
           (attribute tag-input "list") (html-id tag-options)
+          ;; The pane has the focus once the page is shown, or shown again.
+          (attribute pane "autofocus") ""
+          (attribute search "data-name") "search"
           (attribute lower "title") "A semitone lower"
           (attribute higher "title") "A semitone higher"
           (attribute key-button "title") "Back to the key it is written in"
@@ -442,8 +342,13 @@ cannot tell which is meant."
                    (progn (say "That needs the passphrase.") nil)))
              (on (button on-p)
                (if on-p (add-class button "plp-on") (remove-class button "plp-on")))
-             (click (object function)
-               ;; Every button gives the keys back to the pane.
+             (click (object function &optional do argument)
+               ;; Every button gives the keys back to the pane.  DO and
+               ;; ARGUMENT say the same to BHW/PLP/LOCAL.
+               (when do
+                 (setf (attribute object "data-do") do)
+                 (when argument
+                   (setf (attribute object "data-arg") argument)))
                (set-on-click object (lambda (clicked)
                                       (declare (ignore clicked))
                                       (funcall function)
@@ -485,7 +390,9 @@ cannot tell which is meant."
                                                             room
                                                             (song:deck-next (getf state :deck)
                                                                             (getf state :index)
-                                                                            slide)))))
+                                                                            slide))))
+                                                       "chart" (position slide (song:deck-chart deck)
+                                                                         :test #'song:same-slide-p))
                                                 (cons slide card)))))
                       (multiple-value-bind (size width)
                           (chart-font-size (mapcar #'car made))
@@ -503,7 +410,8 @@ cannot tell which is meant."
                                                                       :class "plp-card"
                                                                       :content (card-html slide)))
                                                     (index index))
-                                                (click card (lambda () (live:go-to room index)))
+                                                (click card (lambda () (live:go-to room index))
+                                                       "card" index)
                                                 card)))))))
              (draw-live ()
                (let* ((state (live:snapshot room))
@@ -547,7 +455,7 @@ cannot tell which is meant."
                                                                          (escape-html (song-title id))
                                                                          (and (plusp (length note))
                                                                               (escape-html note))))))
-                            (click name (lambda () (live:show-item room place)))
+                            (click name (lambda () (live:show-item room place)) "item" place)
                             (click (create-button row :content "↑")
                                    (lambda () (live:move-item room place -1)))
                             (click (create-button row :content "↓")
@@ -564,11 +472,34 @@ cannot tell which is meant."
                                    (live:clock-text (getf state :end-time) offset))
                            "Set end"))))
              (draw (what)
+               (local:tell body room)
                (ecase what
                  (:song (draw-cards) (draw-live) (draw-list))
                  (:slide (draw-live))
                  (:list (draw-list))
                  (:session (draw-session))))
+             (set-musician (on-p)
+               (setf musician on-p)
+               (on musician-button musician)
+               (if musician
+                   (add-class root "plp-musician")
+                   (remove-class root "plp-musician"))
+               (tell-page)
+               (draw-cards)
+               (draw-live))
+             (tell-page ()
+               (local:tell body room
+                           :page (local:console-page :musician musician
+                                                     :query (query-text search)
+                                                     :tag (value tag-select))))
+             (come-back (page)
+               ;; What the console's own part became without the server.
+               (unless (eq musician (local:page-musician-p page))
+                 (set-musician (local:page-musician-p page)))
+               (let ((query (local:page-query page)))
+                 (when (and query (string/= query (value search)))
+                   (setf (value search) query)
+                   (draw-results))))
              (show (id)
                ;; A song from the search goes after the one showing.
                (live:show-item room (live:add-item room id :after-current t)))
@@ -854,8 +785,8 @@ cannot tell which is meant."
                            (close-alert)
                            (refocus))))
       ;; The bar.
-      (click black (lambda () (live:set-mode room :black)))
-      (click waiting (lambda () (live:set-mode room :waiting)))
+      (click black (lambda () (live:set-mode room :black)) "black")
+      (click waiting (lambda () (live:set-mode room :waiting)) "waiting")
       (click footer (lambda ()
                       (live:set-footer room (not (getf (live:snapshot room) :footer-p)))))
       (click end-button
@@ -870,21 +801,13 @@ cannot tell which is meant."
                        (declare (ignore object))
                        (live:set-waiting-text room (value waiting-input))))
       ;; The musician's page.
-      (click musician-button
-             (lambda ()
-               (setf musician (not musician))
-               (on musician-button musician)
-               (if musician
-                   (add-class root "plp-musician")
-                   (remove-class root "plp-musician"))
-               (draw-cards)
-               (draw-live)))
+      (click musician-button (lambda () (set-musician (not musician))) "musician")
       (click lower (lambda () (live:transpose room -1)))
       (click higher (lambda () (live:transpose room 1)))
       (click key-button (lambda () (live:transpose room nil)))
-      (click nav-back (lambda () (live:step-slide room -1)))
-      (click nav-forward (lambda () (live:step-slide room 1)))
-      (click nav-song (lambda () (live:step-song room 1)))
+      (click nav-back (lambda () (live:step-slide room -1)) "back")
+      (click nav-forward (lambda () (live:step-slide room 1)) "on")
+      (click nav-song (lambda () (live:step-song room 1)) "song")
       ;; The setlist.
       (click load-button
              (lambda ()
@@ -924,8 +847,14 @@ cannot tell which is meant."
                        (say "There is no setlist of that name."))))))
       ;; The search.
       (draw-tag-options)
-      (set-on-input search (lambda (object) (declare (ignore object)) (draw-results)))
-      (set-on-change tag-select (lambda (object) (declare (ignore object)) (draw-results)))
+      (set-on-input search (lambda (object)
+                             (declare (ignore object))
+                             (draw-results)
+                             (tell-page)))
+      (set-on-change tag-select (lambda (object)
+                                  (declare (ignore object))
+                                  (draw-results)
+                                  (tell-page)))
       (set-on-key-down search
                        (lambda (object event)
                          (declare (ignore object))
@@ -1054,6 +983,7 @@ cannot tell which is meant."
       (draw :song)
       (draw :session)
       (focus pane)
+      (local:take-back body room :page #'come-back)
       ;; A change to the room is drawn in this page's thread, as its events
       ;; are, whichever thread made it: they never draw at the same time.
       (let ((subscription (live:subscribe room (lambda (what)
@@ -1076,4 +1006,5 @@ longest route a path is under serves it, so /plp/console/CODE is the
 console's, not /plp's."
   (set-on-new-window 'on-front :path "/plp")
   (set-on-new-window 'on-console :path "/plp/console")
-  (set-on-new-window 'on-screen :path "/plp/screen"))
+  (set-on-new-window 'on-screen :path "/plp/screen")
+  (local:serve :terms *terms* :key-help *key-help*))

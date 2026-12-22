@@ -7,8 +7,10 @@
 // answers to the server's queries.  When the socket drops, the page keeps
 // what it has to send, reconnects with its connection's ID and the number of
 // messages it has run, and the server sends what it missed; a page the
-// server no longer knows is reloaded.
+// server no longer knows is reloaded.  A page of a route that has a local
+// page (local.js) is drawn by that one while there is no connection.
 
+var clog_local = null;   // local.js's, on such a page
 var ws = null;
 var clog = {};
 
@@ -257,6 +259,9 @@ var clog_heard = 0;      // when the server last sent anything
 var clog_ended = false;  // the server ended the page: no reconnecting
 
 function clog_send(m) {
+    if (clog_local && clog_local.active() && m.slice(0, 2) == 'E:') {
+        return;             // the local page answers its events
+    }
     if (ws && ws.readyState == 1) {
         ws.send(m);
     } else {
@@ -289,6 +294,7 @@ function clog_answer(id, script) {
 function clog_receive(data) {
     clog_heard = Date.now();
     if (data === '') {          // a ping's answer
+        if (clog_local) { clog_local.answered(); }
         return;
     }
     clog_seq++;
@@ -333,6 +339,10 @@ function clog_open() {
         return;
     }
     ws = sock;
+    // On a network that answers nothing the browser would wait for minutes.
+    setTimeout(function () {
+        if (sock === ws && sock.readyState == 0) { clog_abandon(); }
+    }, 10000);
     sock.onopen = function () {
         if (sock !== ws) { return; }
         clog_retries = 0;
@@ -341,6 +351,7 @@ function clog_open() {
         var out = clog_outbox;
         clog_outbox = [];
         out.forEach(function (m) { sock.send(m); });
+        if (clog_local) { clog_local.opened(); }
     };
     sock.onmessage = function (event) {
         if (sock === ws) { clog_receive(event.data); }
@@ -350,12 +361,14 @@ function clog_open() {
         if (sock !== ws) { return; }
         ws = null;
         if (event.code == 4000) {         // the server no longer knows this page
+            if (clog_local) { clog_local.reloading(); }
             location.reload();
         } else if (event.code == 1000) {  // the server ended it
             clog_ended = true;
         } else {
             clog_reconnect();
         }
+        if (clog_local) { clog_local.closed(); }
     };
 }
 
@@ -378,8 +391,16 @@ function clog_abandon() {
     if (sock) {
         sock.onclose = null;
         try { sock.close(4001); } catch (e) {}
+        if (clog_local) { clog_local.closed(); }
     }
     clog_reconnect();
+}
+
+function clog_ping() {
+    if (ws && ws.readyState == 1) {
+        ws.send('P:' + clog_seq);
+        if (clog_local) { clog_local.pinged(); }
+    }
 }
 
 // Every ten seconds (once a minute in a hidden tab, as browsers slow its
@@ -392,7 +413,7 @@ setInterval(function () {
         if (now - clog_pinged > 20000) { clog_abandon(); }
     } else {
         clog_pinged = now;
-        ws.send('P:' + clog_seq);
+        clog_ping();
     }
 }, 10000);
 
@@ -408,6 +429,7 @@ window.addEventListener('online', function () {
 // boot.js runs in the head, before there is a body.
 function clog_ready() {
     clog['body'] = document.body;
+    if (clog_local) { clog_local.begin(); }
     if (ws == null) { clog_open(); }
 }
 

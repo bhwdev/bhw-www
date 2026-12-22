@@ -32,7 +32,7 @@ by one process."
                (:file "windows")
                (:file "reminder")))
 
-(register-system-packages "clog" '(:clog-connection))
+(register-system-packages "clog" '(:clog-connection :clog-local))
 (register-system-packages "clog/gui" '(:clog-gui))
 ;; The engine and its replication transport, without the HTTP API that the
 ;; full "graph-db" system adds (guix.scm builds only these two).
@@ -56,6 +56,7 @@ by one process."
                "bhw/tests/main"
                "bhw/tests/bible"
                "bhw/tests/plp"
+               "bhw/tests/local"
                "bhw/tests/feeds"
                "bhw/tests/slack-bot/nlp"
                "bhw/tests/slack-bot/booking-nlp"

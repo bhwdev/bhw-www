@@ -66,12 +66,25 @@ sends a file from it when nothing else claims the path."
                          :external-format :utf-8)
   "boot.js, as it was when CLOG was loaded.")
 
+(defparameter *local-js*
+  (uiop:read-file-string (merge-pathnames "js/local.js" (static-files-directory))
+                         :external-format :utf-8)
+  "local.js, as it was when CLOG was loaded.")
+
+(defparameter *worker-js*
+  (uiop:read-file-string (merge-pathnames "js/worker.js" (static-files-directory))
+                         :external-format :utf-8)
+  "worker.js, as it was when CLOG was loaded.")
+
+(defun content-name (text)
+  "The first 64 bits of the SHA-256 of TEXT, in hex: a name for its contents."
+  (subseq (ironclad:byte-array-to-hex-string
+           (ironclad:digest-sequence
+            :sha256 (flex:string-to-octets text :external-format :utf-8)))
+          0 16))
+
 (defparameter *boot-script-path*
-  (format nil "/js/boot.~A.js"
-          (subseq (ironclad:byte-array-to-hex-string
-                   (ironclad:digest-sequence
-                    :sha256 (flex:string-to-octets *compiled-boot-js* :external-format :utf-8)))
-                  0 16))
+  (format nil "/js/boot.~A.js" (content-name *compiled-boot-js*))
   "The path of boot.js, named by its contents, so that a browser may keep it
 for good.")
 
@@ -98,6 +111,11 @@ or NIL.")
    (plugin-paths :initform '() :accessor acceptor-plugin-paths
                  :documentation "(REGEX . DIRECTORY) of each plugin path, in
 the order added.")
+   (local-pages :initform '() :accessor acceptor-local-pages
+                :documentation "The CLOG-LOCAL:LOCAL-PAGEs of its routes.")
+   (local-scripts :initform nil :accessor acceptor-local-scripts
+                  :documentation "(PATH SCRIPT WORKER SCOPE) for them: see
+SERVE-LOCALLY.")
    (on-connect :initarg :on-connect :initform nil :accessor acceptor-on-connect
                :documentation "Called in a new connection's thread with its ID
 and its route's value.")
@@ -183,6 +201,69 @@ is no other path's route."
                    thereis (gethash (subseq path 0 end) routes)))
         (and default (gethash :default routes)))))
 
+(defparameter *worker-path* "/clog-worker.js"
+  "The path of the service worker of the local pages.")
+
+(defun serve-locally (pages &key files scope (server *server*))
+  "Have the routes that PAGES, a list of CLOG-LOCAL:LOCAL-PAGEs, name go on
+in the browser when it loses the server, and open there without one.  A local
+page has the PATH of its route, and of
+  KEY     a local function of the page's path, giving the name (a string) its
+          state is kept under, or NIL for none kept: pages of one browser
+          with the same name share their state;
+  START   of the environment: the list (SHARED PAGE) of the state when
+          there is none yet, that shared under the key and the page's own;
+  UPDATE  of an event, SHARED, PAGE, the data and the environment: the list
+          (SHARED PAGE HANDLED FOCUS GO), the state after it, whether it was
+          the page's (a key that was is not the browser's), and the id of an
+          element to focus and an address to go to, or NIL;
+  VIEW    of SHARED, PAGE, the data and the environment: a list of (ID KIND
+          TEXT), what the element ID holds: KIND is :HTML, or an attribute;
+  SHELL   the page's HTML, with those elements;
+  DATA    the path of the data, a value (CLOG-LOCAL:WRITE-VALUE), a plist
+          with a string for :VERSION; or NIL, and then opening the page does
+          not have the browser keep anything;
+  STYLES  the paths of its stylesheets;
+  FOLLOW  a selector of the element to keep in view; and TITLE.
+An event is (:KEY key shift field), (:INPUT field value) or (:CLICK do arg):
+an element's data-do and data-arg attributes give the last, and a form
+element's data-name its field.  The environment is a plist: :PATH, :NOW (a
+universal time), :OFFSET (minutes behind UTC), :RANDOM (an integer below
+2^31) and :RECENT (the key whose state changed last).
+
+A service worker keeps the pages, their data and FILES, more paths they need,
+for addresses that start with SCOPE.  Browsers allow one over HTTPS or on
+localhost only; elsewhere a page goes on without the server, but does not
+open without it."
+  (let* ((server (the-server server))
+         (script (format nil "~A~%~A" *local-js*
+                         (clog-local::local-page-script pages *worker-path* scope)))
+         (path (format nil "/js/local.~A.js" (content-name script)))
+         (files (remove-duplicates
+                 (append (list *boot-script-path* path)
+                         (loop for page in pages append (clog-local::local-page-styles page))
+                         files)
+                 :test #'string= :from-end t)))
+    (setf (acceptor-local-pages server) pages
+          (acceptor-local-scripts server)
+          (list path script
+                (clog-local:worker-script
+                 *worker-js*
+                 (content-name (format nil "~A~{ ~A~}" *worker-js* files))
+                 pages files)
+                scope))
+    pages))
+
+(defun local-script-path (acceptor path)
+  "The path of the script of the local page that PATH, a route's, has, or
+NIL."
+  (and (some (lambda (page)
+               (let ((route (clog-local:local-page-path page)))
+                 (or (string= route path)
+                     (uiop:string-prefix-p (format nil "~A/" route) path))))
+             (acceptor-local-pages acceptor))
+       (first (acceptor-local-scripts acceptor))))
+
 (defun add-plugin-path (regex static-path &key (server *server*))
   "Send a path that matches REGEX from the directory STATIC-PATH, rather than
 the static root.  The plugin paths are tried in the order they were added."
@@ -257,22 +338,24 @@ ROOT as a namestring, which an absolute path, ~ or a host prefix escapes.)"
 ;; The boot page  ;;
 ;;;;;;;;;;;;;;;;;;;;
 
-(defun compiled-boot-html (&optional token)
+(defun compiled-boot-html (&optional token local-script)
   "The boot page: boot.js and nothing else, which connects and is sent the
-page.  TOKEN, if given, names what a form posted to it."
+page.  TOKEN, if given, names what a form posted to it; LOCAL-SCRIPT is the
+path of the script of the route's local page, if it has one."
   (format nil "<!doctype html>
 <html>
 <head>
 <meta charset='utf-8'>
 <meta name='viewport' content='width=device-width, initial-scale=1'>~@[
 <meta name='clog-boot' content='~A'>~]
-<script src='~A'></script>
+<script src='~A'></script>~@[
+<script src='~A'></script>~]
 </head>
 <body>
 <noscript>This page needs JavaScript: it is drawn, and kept up to date, by the server over a websocket.</noscript>
 </body>
 </html>
-" token *boot-script-path*))
+" token *boot-script-path* local-script))
 
 (defvar *boot-data* (make-hash-table :test #'equal)
   "What forms posted to boot pages, until their pages connect: (TIME SIZE .
@@ -355,7 +438,9 @@ The second value is its size, its texts' characters and its files' octets."
   (setf (hunchentoot:content-type*) "text/html; charset=utf-8"
         (hunchentoot:header-out :cache-control) "no-store")
   (compiled-boot-html (multiple-value-bind (data size) (boot-post-data request)
-                        (and data (keep-boot-data data size)))))
+                        (and data (keep-boot-data data size)))
+                      (local-script-path (hunchentoot:request-acceptor request)
+                                         (hunchentoot:script-name request))))
 
 (defmethod hunchentoot:acceptor-dispatch-request ((acceptor clog-acceptor) request)
   "Answer REQUEST as CLOG does: /clog with the websocket, the path of boot.js
@@ -370,6 +455,16 @@ Failing that, the boot page of the :DEFAULT route, as a 404, or a bare 404."
            (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
                  (hunchentoot:header-out :cache-control) "public, max-age=31536000, immutable")
            *compiled-boot-js*)
+          ((equal path (first (acceptor-local-scripts acceptor)))
+           (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
+                 (hunchentoot:header-out :cache-control) "public, max-age=31536000, immutable")
+           (second (acceptor-local-scripts acceptor)))
+          ((and (string= path *worker-path*) (acceptor-local-scripts acceptor))
+           (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
+                 (hunchentoot:header-out :cache-control) "no-cache"
+                 (hunchentoot:header-out :service-worker-allowed)
+                 (fourth (acceptor-local-scripts acceptor)))
+           (third (acceptor-local-scripts acceptor)))
           ((find-route path :server acceptor)
            (serve-boot-page request))
           (t

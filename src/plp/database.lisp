@@ -20,6 +20,7 @@
            #:find-song
            #:delete-song
            #:catalog
+           #:revision
            #:search-songs
            #:similar-songs
            #:all-tags
@@ -58,6 +59,9 @@ changed."))
 
 (defvar *catalog* '()
   "What SEARCH-SONGS looks through; see CATALOG.")
+
+(defvar *revision* 0
+  "How many times the store has been opened or changed.")
 
 (defvar *write-lock* (bordeaux-threads:make-lock "plp-database")
   "Held by each change to the store and the catalog rebuilt after it.")
@@ -209,7 +213,12 @@ SONG-NAMES), :LINE-KEYS (see SONG-LINE-KEYS), and :LINES, every line of its word
           :line-keys (song-line-keys song)
           :lines (mapcar (lambda (line) (cons (string-downcase line) line)) lines))))
 
+(defun revision ()
+  "A number that is another once a song or a setlist has changed."
+  *revision*)
+
 (defun rebuild-catalog ()
+  (incf *revision*)
   (setf *catalog*
         (sort (graph-db:map-vertices #'catalog-entry *database*
                                      :vertex-type 'song :collect-p t)
@@ -393,6 +402,7 @@ has it."
                       (items-of copy) items)
                 (graph-db:save copy))
               (make-setlist :setlist-id id :name name :date date :items items))))
+      (incf *revision*)
       id)))
 
 (defun find-setlist (id)
@@ -412,11 +422,12 @@ has it."
 (defun delete-setlist (id)
   "Delete the setlist whose id is ID.  Returns T when there was one."
   (bordeaux-threads:with-lock-held (*write-lock*)
-    (store:with-transaction (*database* :context "delete-setlist")
-      (let ((vertex (setlist-vertex id)))
-        (when vertex
-          (graph-db:mark-deleted vertex)
-          t)))))
+    (prog1 (store:with-transaction (*database* :context "delete-setlist")
+             (let ((vertex (setlist-vertex id)))
+               (when vertex
+                 (graph-db:mark-deleted vertex)
+                 t)))
+      (incf *revision*))))
 
 ;;; Opening
 

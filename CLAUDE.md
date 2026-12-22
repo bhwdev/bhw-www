@@ -33,6 +33,16 @@ systems under `src/`:
   The console and the screen draw a change to their room in their own page's
   thread (`clog:post` from `live`'s subscriber), and unsubscribe in a close
   hook; the screen's clock is a `clog:schedule` timer.
+  Without the server its pages go on in the browser (CLOG's `serve-locally`,
+  below): `session` is a room's state and what each action makes of it, which
+  `live`'s rooms and the browser both run; `local` is the pages' own `update`
+  and `view`, and the songs as they get them (`/plp-songs.json`, made again
+  when `db:revision` changes); `chart` is slides as HTML. A change to what a
+  room holds or to a key goes in `session`; one to how the console or screen
+  looks goes in `console`/`screen` and again in `local`'s shell and view.
+  `live:adopt` takes in what a page that comes back did, which anyone may send
+  (`session:read-session`), and `session:merge-sessions` settles it with the
+  room.
 - `feeds/` -- RSS and Atom feeds as mail, with no pages: the list,
   s-expressions read with `*read-eval*` off (`subscriptions`; the laptop's
   Emacs reads the same file, so its form changes in both), the formats, read
@@ -98,6 +108,15 @@ browser's time zone on connecting (`clog:request-path`, `request-cookie`,
 (`clog:mirror`). Websockets are out of Hunchentoot's thread count, with
 limits of their own. `clog/README.org` lists what was cut and changed from
 upstream's commit; its tests are `src/tests/clog.lisp`.
+A route may have a local page (`clog-connection:serve-locally`), which the
+browser runs without the server: functions defined with
+`clog-local:define-local-function`, compiled for SBCL and to JavaScript from a
+part of Common Lisp without assignment, loops, `format` or keyword arguments
+(`clog-local::*operators*` lists it; anything else is an error when the file is
+compiled). `src/tests/local.lisp` runs that JavaScript in QuickJS and compares
+it with the Lisp, and a page with its room; the browser's own part
+(`local.js`, `worker.js`) has no test in the build, so a change to it needs a
+look in a browser, with the connection cut.
 
 `acl2/` is functions written in the part of Common Lisp that ACL2 reasons
 about (`bhw/acl2`, a system of its own in `bhw.asd`, not package-inferred):

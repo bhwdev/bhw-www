@@ -386,3 +386,15 @@ a { color: #9cc4ff; }
 }
 /* The next song stands a little apart from the next slide. */
 .plp-console .plp-nav button:last-child { margin-left: 0.6rem; letter-spacing: -0.15em; }
+
+/* Without the server (src/plp/local.lisp).  The console says that this
+   device is ready for that, once it is, and when it is the case. */
+
+.plp-ready { display: none; color: #7fbf7f; font-size: 0.85rem; }
+html.clog-local-ready .plp-ready { display: inline; }
+.plp-offline { padding: 0.1rem 0.5rem; border-radius: 4px; background: #6b1f1f; }
+/* It stands beside the two buttons over a musician's page. */
+.plp-local.plp-musician .plp-song-head { padding-right: 20rem; }
+.plp-say { color: #e0b020; }
+.plp-away { color: #9a9a9a; line-height: 1.4; }
+.plp-notice:empty { display: none; }

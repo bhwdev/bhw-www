@@ -19,7 +19,7 @@ system and its packages keep upstream's names.
   (panels, trees, presentations, data binding) and =clog/gui= (CLOG-GUI, the
   desktop GUI abstraction: windows, menus, dialogs).
 - =static-files/=: =boot.js= and =w3.css=: what the boot page and CLOG-GUI
-  load.
+  load; and =local.js= and =worker.js=, this fork's own.
 
 The connection layer and =boot.js= are this fork's own now, and the files
 the changes below name are changed with them: a later upstream commit cannot
@@ -91,6 +91,23 @@ grouped as upstream's sections were; CLOG's manual is upstream's.
   form posted to a boot page comes from the boot request, by a token in the
   page's =<meta name=clog-boot>=: the page has no inline script; what forms
   posted is kept up to =*boot-data-limit*= in all.
+- *Pages that go on without the server* (=clog-local.lisp=, =local.js=,
+  =worker.js=): =clog-connection:serve-locally= gives routes a page of the
+  browser's own, for when the connection is lost or there is none. Its
+  =start=, =update= and =view= are Lisp functions defined with
+  =define-local-function=, which also compiles them to JavaScript, from a part
+  of Common Lisp without side effects, so that the server and the browser run
+  one definition. While the server draws, it tells the page its state
+  (=local-state=). When the socket closes, or an event is unanswered for a
+  second and a half (each is followed by a ping), the page draws itself: what
+  the server drew is hidden, not removed, and the events not answered are done
+  first. The state is in localStorage, by which the pages of one browser follow
+  each other. When the socket opens again the page sends the state it was last
+  told, what it has become and how long ago ("L:"); the handler of
+  =set-on-local= settles them, and the page is shown the server's drawing once
+  that is up to date. A service worker keeps the boot pages, scripts, data and
+  files, so that the page also opens without the server. A connection that
+  does not open in ten seconds is given up and tried again, on any page.
 - *Mirrored fields*: =(mirror form-element)= has the browser send the
   element's value as it changes, so that =value= and =text-value= read it
   without asking.

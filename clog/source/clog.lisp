@@ -101,6 +101,9 @@
    #:client-timezone-offset
    #:client-language
    #:client-viewport
+   ;; This fork: pages that go on without the server (clog-local.lisp)
+   #:local-state
+   #:set-on-local
    ;; CLOG-Obj - Internals for Extensions and Plugins
    #:html-id
    #:script-id

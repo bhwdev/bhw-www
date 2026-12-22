@@ -25,11 +25,14 @@ its core on Hunchentoot"
                #:flexi-streams #:hunchentoot #:ironclad #:trivial-gray-streams
                #:usocket)
   :components ((:module "static-files"
-                :components ((:static-file "js/boot.js")))
+                :components ((:static-file "js/boot.js")
+                             (:static-file "js/local.js")
+                             (:static-file "js/worker.js")))
                (:module "source"
                 :components (;; Connectivity
                              (:file "clog-connection")
                              (:file "clog-websocket")
+                             (:file "clog-local")
                              (:file "clog-connection-websockets")
                              ;; CLOG Framework
                              (:file "clog")

@@ -23,6 +23,7 @@
              (gnu packages lisp)
              (gnu packages lisp-xyz)
              (gnu packages base)
+             ((gnu packages javascript) #:select (quickjs))
              (gnu packages perl))
 
 (define vcs-file?
@@ -450,7 +451,9 @@ do.")
                 #:dependencies '("bhw")
                 #:entry-program '((bhw/main:application-toplevel))))))))
      (native-inputs
-      (list sbcl-cl-falsify))
+      ;; QuickJS runs what the browser is sent of the Lisp in it
+      ;; (src/tests/local.lisp).
+      (list quickjs sbcl-cl-falsify))
      (inputs
       ;; With those of the fork of CLOG in clog/ (clog.asd): cl-base64,
       ;; closer-mop, hunchentoot, trivial-gray-streams.  Drakma costs

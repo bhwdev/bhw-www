@@ -22,6 +22,7 @@
                     (#:bot-nlp #:bhw/slack-bot/booking-nlp)
                     (#:plp-db #:bhw/plp/database)
                     (#:plp-live #:bhw/plp/live)
+                    (#:plp-local #:bhw/plp/local)
                     (#:plp #:bhw/plp/console)
                     ;; Not called here: named so that the program has
                     ;; LOAD-STAGING, which is run in production over Slynk.
@@ -226,6 +227,15 @@ the connection, whose unread body would be taken for the next request."
           ;; CLOG's file server does not reach.
           ((plp-live:image-file (getf env :path-info))
            (conn:serve-static-file acceptor (plp-live:image-file (getf env :path-info))))
+          ;; What the presenter's pages go on with when they lose the server.
+          ((equal (getf env :path-info) plp-local:*songs-path*)
+           (let ((etag (format nil "\"~A\"" (plp-local:songs-version)))
+                 (if-none-match (hunchentoot:header-in :if-none-match request)))
+             (if (and if-none-match (etag-matches-p if-none-match etag))
+                 (reply (list 304 (list :etag etag) '()))
+                 (reply (list 200 (list :content-type "application/json" :etag etag
+                                        :cache-control "no-cache")
+                              (list (plp-local:songs-text)))))))
           (t
            (call-next-method)))))
 

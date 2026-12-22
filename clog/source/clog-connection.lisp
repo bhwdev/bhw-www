@@ -26,7 +26,8 @@
 ;;; run in order; the empty message answers a ping and is not counted.  From
 ;;; the browser: "E:HTML-ID:EVENT DATA" an event, "M:HTML-ID VALUE" the value
 ;;; of a mirrored form element, "P:N" a ping saying it has run N messages,
-;;; "ID:VALUE" or "ID!ERROR" the answer to query ID.
+;;; "L:VALUE" the state of a page that has a local one (clog-local.lisp) when
+;;; its websocket opens, "ID:VALUE" or "ID!ERROR" the answer to query ID.
 
 (defpackage #:clog-connection
   (:documentation "The Common List Omnificent GUI - Connection")
@@ -44,6 +45,7 @@
    #:log-message
    ;;; The web server (clog-connection-websockets.lisp)
    #:clog-acceptor
+   #:serve-locally
    #:*server*
    #:initialize
    #:shutdown-clog
@@ -697,6 +699,17 @@ a websocket the connection has since replaced are ignored."
                (when (nth-value 1 (gethash html-id mirrors))
                  (setf (gethash html-id mirrors)
                        (if (< space (length message)) (subseq message (1+ space)) "")))))
+            ((string= "L:" message :end2 2)
+             (let ((text (subseq message 2)))
+               ;; Looked up when it runs: a new page's handler has set it by then.
+               (enqueue-function
+                connection
+                (lambda ()
+                  (let ((handler (gethash "clog-local" (connection-data connection))))
+                    (if handler
+                        (funcall handler text)
+                        ;; A page without a state is the server's at once.
+                        (push "clog_local&&clog_local.ack(null,null)" *batch*)))))))
             ((string= "P:" message :end2 2)
              (let ((n (ignore-errors (parse-integer message :start 2))))
                (when n
