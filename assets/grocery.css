@@ -1,0 +1,211 @@
+/* SPDX-FileCopyrightText: 2026  Ben H. W.<foss@bhw.name>
+   SPDX-License-Identifier: AGPL-3.0-or-later
+
+   The household's grocery pages (/grocery), for a phone held in one hand and
+   for paper.  The colours are global.css's, which is linked before this, and
+   dark.css's. */
+
+.gr-page, .gr-page * { box-sizing: border-box; }
+
+.gr-page {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0 0.75rem 7rem;
+  font-family: "Atkinson Hyperlegible", Verdana, "DejaVu Sans", Arial, sans-serif;
+  font-size: 1.05rem;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.gr-page h1 { font-size: 1.5rem; margin: 0.75rem 0 0.25rem; text-align: left; }
+.gr-page h2 { font-size: 1.2rem; margin: 1.5rem 0 0.25rem; text-align: left; }
+.gr-page h2 small { font-weight: normal; opacity: 0.8; }
+.gr-page h3 {
+  font-size: 0.95rem;
+  margin: 1rem 0 0;
+  padding: 0.15rem 0;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+}
+.gr-page p { margin: 0.5rem 0; text-align: left; text-indent: 0; }
+
+.gr-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.gr-none { display: none !important; }
+.gr-quiet { opacity: 0.85; font-size: 0.95rem; }
+.gr-notice:not(:empty) { font-weight: bold; }
+.gr-ready { visibility: hidden; font-size: 0.85rem; }
+html.clog-local-ready .gr-ready { visibility: visible; }
+.gr-away { font-weight: bold; }
+
+/* What is tapped: 44 px at least. */
+
+.gr-page button, .gr-page select, .gr-page input[type="text"], .gr-chip, .gr-links a {
+  min-height: 44px;
+  margin: 0;
+  padding: 0.35rem 0.8rem;
+  font: inherit;
+  color: var(--button-fg);
+  background: var(--button-bg);
+  border: 1px solid var(--button-border);
+  border-radius: 0.5rem;
+}
+.gr-page button { cursor: pointer; touch-action: manipulation; }
+.gr-page input[type="text"], .gr-page select { background: var(--page-bg); color: var(--text); }
+.gr-page button.gr-main { font-weight: bold; background: var(--link); color: var(--page-bg); }
+.gr-page button.gr-plain { background: none; border: none; text-decoration: underline; color: inherit; }
+.gr-page button.gr-on, .gr-chip.gr-signed { background: var(--link); color: var(--page-bg); }
+.gr-page :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+
+.gr-chips, .gr-links, .gr-buttons, .gr-filters, .gr-line, .gr-join {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.gr-links { margin-top: 1.5rem; }
+.gr-chip, .gr-links a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.gr-line input[type="text"] { flex: 1 1 8rem; min-width: 0; }
+.gr-line input[size] { flex: 0 1 auto; }
+.gr-line label { flex: 1 1 12rem; }
+.gr-line label input:not([size]) { width: 7rem; }
+.gr-page details { border-bottom: 1px solid var(--rule); }
+.gr-page summary { min-height: 44px; padding: 0.6rem 0; cursor: pointer; font-weight: bold; }
+
+/* Items, one to a row */
+
+.gr-item, .gr-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.gr-item { padding: 0.25rem 0; }
+.gr-hidden { opacity: 0.55; }
+.gr-what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gr-what small { display: block; font-size: 0.85rem; }
+.gr-much { font-weight: bold; text-align: right; }
+.gr-number small { display: block; font-size: 0.75rem; }
+.gr-counted .gr-number { outline: 2px solid var(--link); }
+
+.gr-stepper { display: flex; align-items: center; gap: 0.35rem; }
+.gr-stepper > span { min-width: 2.2rem; text-align: center; font-weight: bold; }
+.gr-stepper button { min-width: 44px; padding: 0; }
+.gr-stepper button.gr-main { padding: 0 0.8rem; margin-left: auto; }
+
+/* Shopping */
+
+.gr-page button.gr-tick {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 60px;
+  padding: 0.4rem 0;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: none;
+}
+.gr-page button.gr-more { min-width: 48px; }
+.gr-box {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border: 2px solid currentColor;
+  border-radius: 0.3rem;
+}
+.gr-got .gr-what b { text-decoration: line-through; }
+
+.gr-shoppers { display: flex; gap: 0.5rem; margin: 0.5rem 0; }
+.gr-shopper {
+  flex: 1;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+}
+.gr-shopper small { display: block; }
+.gr-shopper progress { display: block; width: 100%; accent-color: var(--link); }
+.gr-me { border-color: currentColor; }
+
+/* At the foot of the screen */
+
+.gr-say:not(:empty), .gr-sign:not(:empty) {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom));
+  background: var(--page-bg);
+  border-top: 1px solid var(--rule);
+}
+.gr-sign button { width: 100%; max-width: 30rem; min-height: 52px; }
+
+.gr-sheet { display: none; }
+.gr-sheet.gr-up {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  display: block;
+  max-width: 40rem;
+  max-height: 85vh;
+  margin: 0 auto;
+  padding: 0.5rem 0.75rem calc(1rem + env(safe-area-inset-bottom));
+  overflow: auto;
+  background: var(--page-bg);
+  border: 1px solid var(--button-border);
+  border-bottom: none;
+  border-radius: 0.8rem 0.8rem 0 0;
+  box-shadow: 0 0 2rem rgba(0, 0, 0, 0.4);
+}
+.gr-sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.gr-sheet-head h2 { margin: 0.25rem 0; }
+.gr-form label { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }
+.gr-form input[type="text"], .gr-form select { flex: 0 1 12rem; min-width: 0; }
+
+/* Paper: three columns, as the printed sheet had. */
+
+.gr-paper { max-width: 60rem; }
+.gr-columns { columns: 16rem 3; column-gap: 1.5rem; }
+.gr-columns ul { list-style: none; margin: 0; padding: 0; }
+.gr-columns li { margin: 0; padding: 0.12rem 0; break-inside: avoid; }
+.gr-columns h2 { margin-top: 0.5rem; }
+.gr-columns h2, .gr-columns h3 { break-after: avoid; }
+.gr-columns .gr-box { width: 0.95em; height: 0.95em; border-width: 1px; border-radius: 0; font-size: 0.95em; vertical-align: -0.1em; }
+.gr-blank { display: inline-block; width: 2.5rem; border-bottom: 1px solid currentColor; }
+.gr-blank.gr-long { width: 7rem; }
+
+@media print {
+  @page { size: letter; margin: 1cm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  .gr-page { max-width: none; padding: 0; font-size: 8.5pt; line-height: 1.2; color: #000; }
+  .gr-head, .gr-screen { display: none !important; }
+  .gr-page h1 { font-size: 12pt; margin: 0 0 4pt; color: #000; }
+  .gr-page h2 { font-size: 11pt; color: #000; }
+  .gr-page h3 { font-size: 9pt; margin-top: 5pt; color: #000; border-color: #000; }
+  .gr-columns { columns: 3; column-gap: 0.6cm; }
+  .gr-columns li { padding: 0.5pt 0; }
+}

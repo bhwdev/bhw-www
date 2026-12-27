@@ -17,7 +17,7 @@ Prerequisite(s): [[https://guix.gnu.org/][GNU Guix]], which provides [[http://ww
 the development environment. Production builds it with the host's own Guix
 (see "Deployment").
 
-The code is five parts served by one process, each a group of
+The code is six parts served by one process, each a group of
 package-inferred systems under =src/=:
 
 - =site/= -- the personal website's pages, and the layout every page shares.
@@ -37,6 +37,9 @@ package-inferred systems under =src/=:
   chords over the words, in the key asked for.
   It goes on without a connection (=local=), as many a chapel has none: see
   "Presenting without a connection" below.
+- =grocery/= -- a household's grocery list, at =/grocery=, for a phone: what
+  each member asks for, the final check against the kitchen, two shoppers in
+  step, and the list on paper. See "The grocery list" below.
 - =feeds/= -- RSS and Atom feeds as mail, after [[https://github.com/Necoro/feed2imap-go][feed2imap-go]]: the list of
   feeds (=subscriptions=), the formats (=feed=), an item as a message in a
   Maildir (=mail=), what was delivered (=database=, a graph-db store), and the
@@ -85,6 +88,40 @@ nowhere else). From then on:
 So before going where there is none: open the console and the screen on the
 machine that will be used, load the setlist, and see that the bar says it is
 ready.
+
+** The grocery list
+
+A list is open, then shopped, then closed. Closing one opens the next, which has
+everybody's items on it again; they count once the person has put their initials
+to them.
+
+- =/grocery= shows the list and who has not initialled it; =/grocery/for/BW= is
+  what BW asks for, an address to bookmark.
+- =/grocery/check= is the final check. For each item it says what to buy: what is
+  asked, times how much the household uses of what it asks, less what is in the
+  kitchen, rounded up to whole packs, or to the nearest pack of that and the
+  item's tolerance if this is more. What was used is known where the stock was
+  counted at two checks running: the first count, and what was bought, less the
+  second. It is taken over three lists and kept between a half and twice what is
+  asked. A tap on a number revises it.
+- =/grocery/shop= is the shopping. Each shopper sees how far the other is, and
+  what is left can be shared out again at any time. An item that is not there
+  moves to the other shop's list, and after two trips it starts there. Where a
+  shopper says an item stands is kept, and orders the list from then on;
+  =/grocery/items= has the way through each shop, to be put in order once.
+- =/grocery/print= is the list on paper, =/grocery/print/blank= an empty form, and
+  =/grocery/past= the closed lists, which cannot be changed.
+
+The shopping page goes on without a connection, as the presenter does: open it
+once before going, until it says "✓ works without signal". Of two changes to an
+item the later counts, whichever phone comes back first. What a phone brings back
+within a day of the list's closing is still taken in.
+
+There are no accounts: whoever has the address can change the open list. The
+store, =<data root>/grocery/store/=, starts with the items of the household's
+printed sheet (=src/grocery/catalogue.lisp=).
+
+** Setting up
 
 1. Clone the repository and enter the development environment,
 
@@ -217,7 +254,8 @@ root, =herd restart bhw-www=. A build refuses to open any store while
 graph-db's type registry, =/var/lib/bhw-www/system/type-registry.log=, names a
 package it does not have, so a rollback past the version that added a part with
 a store of its own must first, with the service stopped, delete that part's
-lines there (the feeds': those of =BHW/FEEDS/DATABASE=). One-time setup:
+lines there (the feeds': those of =BHW/FEEDS/DATABASE=; the grocery
+list's: those of =BHW/GROCERY/DATABASE=). One-time setup:
 
 1. On the host, allow a new deploy key in the =deploy= account's authorized
    keys, for the hook only:

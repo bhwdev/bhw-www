@@ -711,6 +711,48 @@ the server's again."
                                               (clog-local:value-text revision)
                                               (clog-local:value-text (funcall state)))))))))))))
 
+;;;;;;;;;;;;;;;;;;;;;;;;
+;; set-on-page-events ;;
+;;;;;;;;;;;;;;;;;;;;;;;;
+
+(defun set-on-page-events (clog-obj handler)
+  "Have HANDLER called with what is done in CLOG-OBJ, in the form in which the
+UPDATE of a local page takes it (CLOG-CONNECTION:SERVE-LOCALLY): (:CLICK do arg)
+for a click on an element with a data-do attribute, or in one, ARG its data-arg
+or NIL; (:INPUT field value) as a form element with a data-name attribute
+changes; and (:KEY key shift field) for Enter and Escape in one.  So HTML drawn
+as text needs no handler for each of its elements, and a page may answer with
+the same function whether it has the server or not.  Strings are the browser's:
+any at all."
+  (flet ((on (event before test script read)
+           (set-event clog-obj event
+                      (lambda (data)
+                        (let* ((value (ignore-errors (clog-local:read-value data)))
+                               (event (and (consp value) (funcall read value))))
+                          (when event (funcall handler event))))
+                      :pre-eval (format nil "var t=e.target.closest&&e.target.closest('~A');if(~A){"
+                                        before test)
+                      :call-back-script (format nil "+JSON.stringify(~A)" script)
+                      :post-eval "}")))
+    (on "click" "[data-do]" "t"
+        "[t.dataset.do,t.dataset.arg===undefined?null:t.dataset.arg]"
+        (lambda (value)
+          (destructuring-bind (what &optional argument &rest more) value
+            (declare (ignore more))
+            (and (stringp what) (typep argument '(or null string))
+                 (list :click what argument)))))
+    (on "input" "[data-name]" "t" "[t.dataset.name,String(t.value)]"
+        (lambda (value)
+          (destructuring-bind (field &optional text &rest more) value
+            (declare (ignore more))
+            (and (stringp field) (stringp text) (list :input field text)))))
+    (on "keydown" "[data-name]" "t&&(e.key==\"Enter\"||e.key==\"Escape\")"
+        "[e.key,e.shiftKey?true:null,t.dataset.name]"
+        (lambda (value)
+          (destructuring-bind (key &optional shift field &rest more) value
+            (declare (ignore more))
+            (and (stringp key) (stringp field) (list :key key (and shift t) field)))))))
+
 ;;;;;;;;;;;;;;;;;;
 ;; set-on-event ;;
 ;;;;;;;;;;;;;;;;;;

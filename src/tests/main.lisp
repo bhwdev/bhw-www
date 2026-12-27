@@ -210,7 +210,13 @@ it."
              ;; The presenter: its pages, its stylesheet, and no waiting
              ;; image where the data root has none.
              (dolist (path '("/plp" "/plp/console/AB12CD" "/plp/screen/AB12CD"
-                             "/assets/plp.css"))
+                             "/assets/plp.css"
+                             ;; the grocery list, and what its shopping page
+                             ;; goes on with
+                             "/grocery" "/grocery/for/BW" "/grocery/check"
+                             "/grocery/shop/BW" "/grocery/items" "/grocery/print/blank"
+                             "/grocery/past/1" "/assets/grocery.css" "/grocery-list.json"
+                             "/clog-worker.js" "/clog-worker-grocery.js"))
                (expect (= 200 (http-status 8293 (format nil "GET ~A HTTP/1.0" path))) path))
              (expect (= 404 (http-status 8293 "GET /plp-images/chapel.jpg HTTP/1.0")))
              ;; No static root: the checkout's files outside assets/ are not served.

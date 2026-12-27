@@ -739,10 +739,54 @@ the next twenty has."
     (multiple-value-bind (status body headers) (http-get "/clog-worker.js")
       (expect (= 200 status))
       (expect (member "Service-Worker-Allowed: /kept" headers :test #'string-equal))
-      (expect (search (format nil "PAGES=[\"/kept\"]||[],DATA=[\"/kept.json\"]||[],FILES=[\"~A\",\"~A\",~
+      (expect (search (format nil "SCOPE=\"/kept\",PAGES=[\"/kept\"]||[],DATA=[\"/kept.json\"]||[],FILES=[\"~A\",\"~A\",~
 \"/css/w3.css\",\"/a.png\"]"
                               (conn:boot-script-path) script)
                       body))))
+  ;; another group has its own script and worker, and the first keeps its own
+  (clog:set-on-new-window (lambda (body)
+                            (clog:set-on-page-events
+                             (clog:create-div body)
+                             (lambda (event)
+                               (clog:create-div body :content (format nil "~S" event)))))
+                          :path "/other/page")
+  (flet ((serve-other (title)
+           (conn:serve-locally (list (clog-local:make-local-page
+                                      :path "/other/page" :title title :data "/other.json"
+                                      :start 'no-state :update 'no-change :view 'no-parts))
+                               :scope "/other"))
+         (script (path)
+           (first (cl-ppcre:all-matches-as-strings "/js/local\\.[0-9a-f]{16}\\.js"
+                                                   (nth-value 1 (http-get path))))))
+    (serve-other "One")
+    (let ((kept (script "/kept")) (other (script "/other/page")))
+      (expect (and kept other (string/= kept other)))
+      (expect (search "\"/clog-worker-other.js\",\"/other\"" (nth-value 1 (http-get other))))
+      (expect (not (search "/kept" (nth-value 1 (http-get other)))))
+      (expect (search "\"/clog-worker.js\",\"/kept\"" (nth-value 1 (http-get kept))))
+      ;; served again, it takes its own place
+      (serve-other "Two")
+      (expect-equal kept (script "/kept"))
+      (expect (string/= other (script "/other/page")))
+      (expect-equal 404 (http-get other))))
+  (multiple-value-bind (status body headers) (http-get "/clog-worker-other.js")
+    (expect (= 200 status))
+    (expect (member "Service-Worker-Allowed: /other" headers :test #'string-equal))
+    (expect (search "SCOPE=\"/other\",PAGES=[\"/other/page\"]||[],DATA=[\"/other.json\"]" body)))
+  (expect (search "PAGES=[\"/kept\"]" (nth-value 1 (http-get "/clog-worker.js"))))
+  ;; what is done on a page comes as an event, and nothing else does
+  (let* ((socket (open-websocket :query "p=/other/page")) (stream (usocket:socket-stream socket)))
+    (unwind-protect
+         (let ((script (next-of stream "[data-do]")))
+           (let ((id (aref (nth-value 1 (cl-ppcre:scan-to-strings "E:([^:' ]+):click" script)) 0)))
+             (flet ((send (event value) (send-text stream (format nil "E:~A:~A ~A" id event value))))
+               (dolist (bad '("[3,null]" "[]" "3" "{" "[\"a\",4]")) (send "click" bad))
+               (send "input" "[\"a\",null]")
+               (send "click" "[\"go\",\"x\"]")
+               (expect (next-of stream ":CLICK"))
+               (send "keydown" "[\"Enter\",true,\"f\"]")
+               (expect (next-of stream ":KEY")))))
+      (usocket:socket-close socket)))
   ;; what a page says when it comes back reaches its handler, and is answered
   (let* ((socket (open-websocket :query "p=/kept")) (stream (usocket:socket-stream socket)))
     (unwind-protect

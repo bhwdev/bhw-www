@@ -2,7 +2,7 @@
 
 ## Architecture
 
-One SBCL process serves five parts, each a group of package-inferred
+One SBCL process serves six parts, each a group of package-inferred
 systems under `src/`:
 
 - `site/` -- the personal website (`pages`) and the frame every page shares
@@ -43,6 +43,22 @@ systems under `src/`:
   `live:adopt` takes in what a page that comes back did, which anyone may send
   (`session:read-session`), and `session:merge-sessions` settles it with the
   room.
+- `grocery/` -- a household's grocery list at `/grocery`, public and without
+  accounts: a list as a plist and what each thing done to it makes of it
+  (`run`, with how much to buy and the merging of phones), its graph-db store of
+  items, shops and lists (`database`), the printed sheet the store starts with
+  (`catalogue`), the one list there is now, its lock and its subscribers
+  (`live`), the pages (`pages`) and the shopping page (`local`). Amounts are
+  integers, in quarters. A page is a shell and a function giving what each of
+  its parts holds (`pages::open-page`), drawn again after any change where they
+  differ; events come by `data-do` and `data-name` attributes
+  (`clog:set-on-page-events`), so nothing typed in may stand in a part that
+  another's change draws again. The shopping page is one definition: `local`'s
+  `shop-update` and `shop-view` run in the browser without the server and on the
+  server with it (ids `gl-` there, `gs-` here), so a change goes in one place;
+  what needs the server is in `pages:on-shop`. A row's three registers (got,
+  dealt, aisle: `run::*registers*`) each have a time, and the later is taken. A
+  closed list is not changed but for its rows, by a phone back within a day.
 - `feeds/` -- RSS and Atom feeds as mail, with no pages: the list,
   s-expressions read with `*read-eval*` off (`subscriptions`; the laptop's
   Emacs reads the same file, so its form changes in both), the formats, read
@@ -70,8 +86,8 @@ default, is for a REPL: in the executable it would exit the process); there
 is no static root, so only `assets/` (and the favicon) of the checkout is
 served. The web server is `site-acceptor`
 there, a Hunchentoot acceptor subclassing the CLOG fork's `clog-acceptor`: it
-answers the request guard, the Slack endpoints, POST /theme and the
-presenter's `/plp-images/` before CLOG,
+answers the request guard, the Slack endpoints, POST /theme, the presenter's
+`/plp-images/` and the local pages' data before CLOG,
 and sends files with ETags (its `serve-static-file` method). Those handlers
 take a request plist and return `(status headers body)`; `request-env` and
 `reply` convert, so they are tested without a server. `http.lisp` is the
@@ -108,7 +124,8 @@ browser's time zone on connecting (`clog:request-path`, `request-cookie`,
 (`clog:mirror`). Websockets are out of Hunchentoot's thread count, with
 limits of their own. `clog/README.org` lists what was cut and changed from
 upstream's commit; its tests are `src/tests/clog.lisp`.
-A route may have a local page (`clog-connection:serve-locally`), which the
+A route may have a local page (`clog-connection:serve-locally`, once for each
+scope, which has a script, service worker and cache of its own), which the
 browser runs without the server: functions defined with
 `clog-local:define-local-function`, compiled for SBCL and to JavaScript from a
 part of Common Lisp without assignment, loops, `format` or keyword arguments
@@ -160,7 +177,7 @@ failing trial replays alone (`cl-falsify:replay-trial`), and
 `cl-falsify:reduce-trial` cuts a failing string or list factor down.
 `src/tests/fuzz.lisp` checks properties of what reads outside input (request
 paths, Slack's requests, websocket frames and messages, bookings, song texts,
-a room's keys, the presenter's store, feeds) on such random inputs; its sub-suites
+a room's keys, the presenter's store, what a shopper's phone sends, feeds) on such random inputs; its sub-suites
 run alone (`(cl-falsify:run 'bhw/tests/fuzz::songs)`).
 
 ## Commands

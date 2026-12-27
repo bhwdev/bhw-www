@@ -104,6 +104,7 @@
    ;; This fork: pages that go on without the server (clog-local.lisp)
    #:local-state
    #:set-on-local
+   #:set-on-page-events
    ;; CLOG-Obj - Internals for Extensions and Plugins
    #:html-id
    #:script-id

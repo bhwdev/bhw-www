@@ -177,6 +177,7 @@ clog_local = (function () {
 
     function save(r) {
         r.time = Date.now();
+        r.scope = scope;
         record = r;
         if (key === null) { return; }
         try {
@@ -188,7 +189,8 @@ clog_local = (function () {
         return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     }
 
-    // The key whose state was saved last: what this browser was doing.
+    // The key whose state was saved last by a page of this scope (a record
+    // without one is older than scopes): what this browser was doing.
     function recent() {
         var best = null, time = 0;
         try {
@@ -196,7 +198,7 @@ clog_local = (function () {
                 var name = localStorage.key(i);
                 if (name.indexOf(PREFIX) == 0) {
                     var r = JSON.parse(localStorage.getItem(name));
-                    if (r && r.time > time) { time = r.time; best = name.slice(PREFIX.length); }
+                    if (r && r.time > time && (!r.scope || r.scope == scope)) { time = r.time; best = name.slice(PREFIX.length); }
                 }
             }
         } catch (e) { console.error(e); }

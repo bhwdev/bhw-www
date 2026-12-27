@@ -24,6 +24,11 @@
                     (#:db #:bhw/plp/database)
                     (#:live #:bhw/plp/live)
                     (#:console #:bhw/plp/console)
+                    (#:grocery-db #:bhw/grocery/database)
+                    (#:grocery-live #:bhw/grocery/live)
+                    (#:grocery-local #:bhw/grocery/local)
+                    (#:grocery-pages #:bhw/grocery/pages)
+                    (#:run #:bhw/grocery/run)
                     (#:subs #:bhw/feeds/subscriptions)
                     (#:feed #:bhw/feeds/feed)
                     (#:mail #:bhw/feeds/mail)
@@ -33,7 +38,8 @@
    "Properties of what reads outside input, checked on inputs made at random:
 request paths and headers, Slack's requests, a page's websocket frames and
 messages, booking requests and the sheet's cells, song texts, a room driven
-by its keys and buttons, the presenter's store, and feeds.
+by its keys and buttons, the presenter's store, the grocery list and the phones
+that come back to it, and feeds.
 
 Each input is a trial of a cl-falsify test, drawn by WITH-FACTORS from the
 trial's own seed, which comes from the run's seed and the test's name: the
@@ -59,6 +65,7 @@ looking."))
 (defsuite websocket :parent fuzz :documentation "A page's websocket: frames, messages, posts.")
 (defsuite songs :parent fuzz :documentation "Song texts, their slides, tags and chords.")
 (defsuite presenter :parent fuzz :documentation "The presenter's store and rooms.")
+(defsuite groceries :parent fuzz :documentation "The grocery list, and what phones send of it.")
 (defsuite feeds :parent fuzz :documentation "Feeds, their list, and their items as mail.")
 
 (defparameter *seconds* 5
@@ -986,6 +993,92 @@ by NIL for a song the store does not have."
                  (offset (integers -900 899)))
     (let ((at (in-time (live:parse-clock text now offset))))
       (expect (or (null at) (< now at (+ now 86401)))))))
+
+;;; The grocery list
+
+(defvar *grocery-root* nil "What ENTER-TEMP-DATA-ROOT returned, for the hooks.")
+
+(defun open-grocery-store ()
+  "Open a scratch store of the grocery lists, with a list being shopped."
+  (setf *grocery-root* (multiple-value-list (enter-temp-data-root)))
+  (grocery-db:open-database)
+  (grocery-live:open-lists)
+  (dolist (item '("milk-2" "honey" "bleach" "salsa"))
+    (grocery-live:change-run #'run:ask "BW" item 4))
+  (grocery-live:change-run #'run:sign "BW" (get-universal-time))
+  (grocery-live:start-shopping))
+
+(defun close-grocery-store ()
+  (grocery-live:close-lists)
+  (grocery-db:close-database)
+  (apply #'leave-temp-data-root *grocery-root*))
+
+(defun phone-value (depth)
+  "Any value a page may send, with the words a shopping has."
+  (case (below (if (plusp depth) 9 7))
+    (0 nil)
+    (1 t)
+    (2 (- (below 100) 5))
+    (3 (random-string :length (below 30)))
+    (4 (pick '("" " " "none" "sams" "meijer" "BW" "milk-2" "honey" "12" "<b>")))
+    (5 (get-universal-time))
+    (6 (expt 10 (below 15)))
+    (t (loop repeat (below 6) collect (phone-value (1- depth))))))
+
+(defun phone-shopping ()
+  "What a phone may send as the shopping: the list's own, some of it changed."
+  (if (chance 0.1)
+      (phone-value 4)
+      (list :run (if (chance 0.9) 1 (phone-value 1))
+            :shoppers (phone-value 2)
+            :rows (loop for item in '("milk-2" "honey" "bleach" "nothing")
+                        collect (loop for (key value) in `((:item ,item) (:shop "sams") (:got 4)
+                                                           (:by "BW") (:at 5) (:for "DM") (:dealt 5)
+                                                           (:aisle "12") (:aisle-shop "sams")
+                                                           (:noted 5))
+                                      append (list key (if (chance 0.85) value (phone-value 1))))))))
+
+(defexperiment whatever-a-phone-sends-the-list-goes-on
+    (:suite groceries :trials 300 :evidence (:max-failure-rate 1/100)
+     :before-experiment #'open-grocery-store :after-experiment #'close-grocery-store
+     :claim "what a phone that comes back sends is taken in or left out, and every page is drawn after it")
+  (with-factors ((value (generator "a phone's shopping" (phone-shopping))))
+    (let ((before (getf (grocery-live:current-run) :rows)))
+      (expect-no-signal
+        (in-time
+          ;; What is no value at all, CLOG:SET-ON-LOCAL reads as NIL.
+          (grocery-live:adopt (ignore-errors
+                               (clog-local:read-value (clog-local:value-text value))))
+          (let* ((run (grocery-live:current-run)) (data (grocery-local:shop-data)))
+            (clog-local:value-text
+             (grocery-local:shop-view (run:shopping run) (grocery-local:shopping-page) data
+                                      (list :path "/grocery/shop/BW" :now 0 :offset 0)))
+            (grocery-pages:list-html run (getf run :lines))
+            (grocery-pages:items-parts '()))))
+      (let ((rows (getf (grocery-live:current-run) :rows)))
+        (expect (equal (mapcar #'second before) (mapcar #'second rows)) "the same items")
+        (expect (every (lambda (row)
+                         (and (member (getf row :shop) '("sams" "meijer" "none") :test #'equal)
+                              (typep (getf row :got) '(or null (integer 0 3996)))
+                              (<= (getf row :at) (get-universal-time))))
+                       rows))))))
+
+(defexperiment any-name-is-an-item-or-none
+    (:suite groceries :trials 300 :evidence (:max-failure-rate 1/100)
+     :before-experiment #'open-grocery-store :after-experiment #'close-grocery-store
+     :claim "any text typed as an item, a place, an amount or initials is taken as one or refused")
+  (with-factors ((text (strings :tokens '("aisle" "12" "1/2" "½" "," " " "<b>" "'" "Milk" "~A"))))
+    (expect-no-signal
+      (in-time
+        (let ((item (grocery-live:new-item text "other"))
+              (amount (run:parse-amount text)))
+          (expect (typep amount '(or null (integer 0 3996))))
+          (expect (or (null (run:read-initials text)) (<= 2 (length (run:read-initials text)) 5)))
+          (when item
+            (expect (<= (length (getf item :name)) 60))
+            (expect (cl-ppcre:scan "^[a-z0-9-]+$" (getf item :id)))
+            (grocery-live:set-place (getf item :id) "sams" text)
+            (grocery-pages:items-parts (list :open (getf item :id)))))))))
 
 ;;; Feeds
 

@@ -106,7 +106,9 @@ grouped as upstream's sections were; CLOG's manual is upstream's.
   told, what it has become and how long ago ("L:"); the handler of
   =set-on-local= settles them, and the page is shown the server's drawing once
   that is up to date. A service worker keeps the boot pages, scripts, data and
-  files, so that the page also opens without the server. A connection that
+  files, so that the page also opens without the server. Each scope served has
+  a script, a worker and a cache of its own, so that a browser keeps only what it
+  opens. A connection that
   does not open in ten seconds is given up and tried again, on any page.
 - *Mirrored fields*: =(mirror form-element)= has the browser send the
   element's value as it changes, so that =value= and =text-value= read it
@@ -176,7 +178,11 @@ grouped as upstream's sections were; CLOG's manual is upstream's.
   query, storage and drop events) is decoded by Hunchentoot's =url-decode=,
   as UTF-8, and =js-to-float= reads its number itself, in place of quri and
   parse-float.
-- *Added*: =set-on-key-down='s =:disable-default= also takes a list of key
+- *Added*: =set-on-page-events=, which hands the clicks, input and Enter or
+  Escape in an element to one handler, as the events the =update= of a local page
+  takes, by the =data-do= and =data-name= attributes of what is in it, so that HTML
+  drawn as text needs no handler for each element and one function can answer
+  with the server and without; =set-on-key-down='s =:disable-default= also takes a list of key
   values, and then cancels only those keys (pressed without Ctrl, Alt or
   Meta), so that a pane can take the arrows and the space bar and leave the
   browser its shortcuts; =scroll-into-view= (the DOM's =scrollIntoView=,

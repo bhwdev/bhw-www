@@ -1,7 +1,8 @@
 // worker.js: the service worker of the pages that go on without the server
-// (clog-local.lisp).  The server writes VERSION, PAGES, DATA and FILES before
-// it: the version's name, the routes with local pages, the data their
-// functions read, and the files they need.
+// (clog-local.lisp).  The server writes VERSION, SCOPE, PAGES, DATA and FILES
+// before it: the version's name, the start of the addresses it serves, the
+// routes with local pages, the data their functions read, and the files they
+// need.
 //
 // It keeps them when it is installed, and answers a request for one from the
 // server when there is one and from what it kept when there is not.  A page
@@ -10,7 +11,8 @@
 // one ({cache: 'reload'}) when the server tells it of another version.  Any
 // other request it leaves to the browser.
 
-const CACHE = 'clog-local ' + VERSION;
+const CACHES = 'clog-local ' + SCOPE + ' ';   // this worker's, of any version
+const CACHE = CACHES + VERSION;
 const PATIENCE = 3000;        // ms the server has to answer
 const PATIENCE_DOWN = 300;    // and when it has just failed to
 let failed = 0;               // when it last did
@@ -29,9 +31,17 @@ self.addEventListener('install', function (event) {
 
 self.addEventListener('activate', function (event) {
     event.waitUntil(caches.keys().then(function (names) {
-        return Promise.all(names.filter(function (name) {
-            return name.indexOf('clog-local ') == 0 && name != CACHE;
-        }).map(function (name) { return caches.delete(name); }));
+        return Promise.all(names.map(function (name) {
+            if (name == CACHE) { return null; }
+            if (name.indexOf(CACHES) == 0) { return caches.delete(name); }
+            // Before the scope was in the name: this worker's if it has its pages.
+            if (/^clog-local [0-9a-f]+$/.test(name)) {
+                return caches.open(name).then(function (cache) {
+                    return cache.match(PAGES[0]);
+                }).then(function (page) { return page ? caches.delete(name) : null; });
+            }
+            return null;
+        }));
     }).then(function () { return self.clients.claim(); }));
 });
 

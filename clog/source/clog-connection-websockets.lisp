@@ -111,10 +111,8 @@ or NIL.")
    (plugin-paths :initform '() :accessor acceptor-plugin-paths
                  :documentation "(REGEX . DIRECTORY) of each plugin path, in
 the order added.")
-   (local-pages :initform '() :accessor acceptor-local-pages
-                :documentation "The CLOG-LOCAL:LOCAL-PAGEs of its routes.")
-   (local-scripts :initform nil :accessor acceptor-local-scripts
-                  :documentation "(PATH SCRIPT WORKER SCOPE) for them: see
+   (local-groups :initform '() :accessor acceptor-local-groups
+                 :documentation "The LOCAL-GROUPs of its routes: see
 SERVE-LOCALLY.")
    (on-connect :initarg :on-connect :initform nil :accessor acceptor-on-connect
                :documentation "Called in a new connection's thread with its ID
@@ -201,8 +199,23 @@ is no other path's route."
                    thereis (gethash (subseq path 0 end) routes)))
         (and default (gethash :default routes)))))
 
+(defstruct local-group
+  "What one call of SERVE-LOCALLY serves: its PAGES, the PATH and text of their
+SCRIPT, and those of the service WORKER that keeps them, for SCOPE."
+  pages scope path script worker-path worker)
+
 (defparameter *worker-path* "/clog-worker.js"
-  "The path of the service worker of the local pages.")
+  "The path of the service worker of the first group of local pages.")
+
+(defun worker-path (scope server)
+  "The path of the service worker of the group of SCOPE.  The first group's has
+none of the scope in it; a browser that has a worker from it asks there again."
+  (let ((group (find scope (acceptor-local-groups server)
+                     :key #'local-group-scope :test #'equal)))
+    (cond (group (local-group-worker-path group))
+          ((null (acceptor-local-groups server)) *worker-path*)
+          (t (format nil "/clog-worker~A.js"
+                     (substitute #\- #\/ (string-right-trim "/" scope)))))))
 
 (defun serve-locally (pages &key files scope (server *server*))
   "Have the routes that PAGES, a list of CLOG-LOCAL:LOCAL-PAGEs, name go on
@@ -234,35 +247,44 @@ universal time), :OFFSET (minutes behind UTC), :RANDOM (an integer below
 A service worker keeps the pages, their data and FILES, more paths they need,
 for addresses that start with SCOPE.  Browsers allow one over HTTPS or on
 localhost only; elsewhere a page goes on without the server, but does not
-open without it."
+open without it.
+
+Each SCOPE is a group of pages with a script, a worker and a cache of its own,
+so a browser keeps only the groups it opens; a group served again takes the
+place of the one of its scope."
   (let* ((server (the-server server))
+         (worker-path (worker-path scope server))
          (script (format nil "~A~%~A" *local-js*
-                         (clog-local::local-page-script pages *worker-path* scope)))
+                         (clog-local::local-page-script pages worker-path scope)))
          (path (format nil "/js/local.~A.js" (content-name script)))
          (files (remove-duplicates
                  (append (list *boot-script-path* path)
                          (loop for page in pages append (clog-local::local-page-styles page))
                          files)
-                 :test #'string= :from-end t)))
-    (setf (acceptor-local-pages server) pages
-          (acceptor-local-scripts server)
-          (list path script
-                (clog-local:worker-script
-                 *worker-js*
-                 (content-name (format nil "~A~{ ~A~}" *worker-js* files))
-                 pages files)
-                scope))
+                 :test #'string= :from-end t))
+         (group (make-local-group
+                 :pages pages :scope scope :path path :script script :worker-path worker-path
+                 :worker (clog-local:worker-script
+                          *worker-js*
+                          (content-name (format nil "~A~{ ~A~}" *worker-js* files))
+                          scope pages files)))
+         (groups (acceptor-local-groups server)))
+    (setf (acceptor-local-groups server)
+          (if (find scope groups :key #'local-group-scope :test #'equal)
+              (substitute group scope groups :key #'local-group-scope :test #'equal)
+              (append groups (list group))))
     pages))
 
 (defun local-script-path (acceptor path)
   "The path of the script of the local page that PATH, a route's, has, or
 NIL."
-  (and (some (lambda (page)
-               (let ((route (clog-local:local-page-path page)))
-                 (or (string= route path)
-                     (uiop:string-prefix-p (format nil "~A/" route) path))))
-             (acceptor-local-pages acceptor))
-       (first (acceptor-local-scripts acceptor))))
+  (loop for group in (acceptor-local-groups acceptor)
+        when (some (lambda (page)
+                     (let ((route (clog-local:local-page-path page)))
+                       (or (string= route path)
+                           (uiop:string-prefix-p (format nil "~A/" route) path))))
+                   (local-group-pages group))
+          return (local-group-path group)))
 
 (defun add-plugin-path (regex static-path &key (server *server*))
   "Send a path that matches REGEX from the directory STATIC-PATH, rather than
@@ -455,16 +477,20 @@ Failing that, the boot page of the :DEFAULT route, as a 404, or a bare 404."
            (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
                  (hunchentoot:header-out :cache-control) "public, max-age=31536000, immutable")
            *compiled-boot-js*)
-          ((equal path (first (acceptor-local-scripts acceptor)))
+          ((find path (acceptor-local-groups acceptor)
+                 :key #'local-group-path :test #'string=)
            (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
                  (hunchentoot:header-out :cache-control) "public, max-age=31536000, immutable")
-           (second (acceptor-local-scripts acceptor)))
-          ((and (string= path *worker-path*) (acceptor-local-scripts acceptor))
-           (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
-                 (hunchentoot:header-out :cache-control) "no-cache"
-                 (hunchentoot:header-out :service-worker-allowed)
-                 (fourth (acceptor-local-scripts acceptor)))
-           (third (acceptor-local-scripts acceptor)))
+           (local-group-script (find path (acceptor-local-groups acceptor)
+                                     :key #'local-group-path :test #'string=)))
+          ((find path (acceptor-local-groups acceptor)
+                 :key #'local-group-worker-path :test #'string=)
+           (let ((group (find path (acceptor-local-groups acceptor)
+                              :key #'local-group-worker-path :test #'string=)))
+             (setf (hunchentoot:content-type*) "text/javascript; charset=utf-8"
+                   (hunchentoot:header-out :cache-control) "no-cache"
+                   (hunchentoot:header-out :service-worker-allowed) (local-group-scope group))
+             (local-group-worker group)))
           ((find-route path :server acceptor)
            (serve-boot-page request))
           (t

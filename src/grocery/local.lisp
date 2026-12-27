@@ -1,0 +1,416 @@
+;;;; SPDX-FileCopyrightText: 2026  Ben H. W.<foss@bhw.name>
+;;;; SPDX-License-Identifier: AGPL-3.0-or-later
+
+(uiop:define-package #:bhw/grocery/local
+  (:use #:common-lisp)
+  (:import-from #:bordeaux-threads)
+  (:import-from #:cl-ppcre)
+  (:import-from #:clog-connection #:serve-locally)
+  (:import-from #:clog-local
+                #:define-local-function #:put #:cat #:cat-all #:fields #:trim #:holds-p
+                #:assoc-equal #:enumerate #:escape-text #:make-local-page #:value-text)
+  (:import-from #:flexi-streams)
+  (:import-from #:hunchentoot)
+  (:import-from #:ironclad)
+  (:import-from #:bhw/plp/session #:clock-text)
+  (:import-from #:bhw/grocery/run
+                #:amount-text #:amount-of #:step-amount #:row-of #:tick #:move-row
+                #:hand-row #:note-aisle #:last-by)
+  (:local-nicknames (#:catalogue #:bhw/grocery/catalogue)
+                    (#:live #:bhw/grocery/live))
+  (:export #:*list-path* #:shop-data #:shop-version #:shop-text
+           #:shopping-page #:shopper-in #:shop-shell #:serve
+           #:shop-key #:shop-start #:shop-update #:shop-view)
+  (:documentation
+   "The shopping page, /grocery/shop/INITIALS: what a tap on it does
+\(SHOP-UPDATE) and what it shows (SHOP-VIEW).  Shops are where a phone loses its
+connection, so the browser runs these itself when it does (CLOG's
+SERVE-LOCALLY); and when it has one the server runs the same two
+\(BHW/GROCERY/PAGES), so there is one page, not two that must agree.
+
+Their state is the shopping (BHW/GROCERY/RUN:SHOPPING), which the shoppers
+share; the page's own part is a plist: :ALL to show the other's items too,
+:DONE to show those got, :OPEN the item whose sheet is open, :AMOUNT and :AISLE
+as set there, :UNDO the item last ticked and :SAY.  The data are what the list
+says of each item, and the way through the shops (SHOP-DATA)."))
+
+(in-package #:bhw/grocery/local)
+
+(defparameter *list-path* "/grocery-list.json"
+  "Where the page gets SHOP-DATA.")
+
+;;; The list, for the page
+
+(defun shop-data ()
+  "What the page shows of the list being shopped: its number, :RUN; the :SHOPS
+as (id name); the :LINES, each with its :ITEM, :NAME, :AMOUNT to buy as text and
+in quarters (:BUY), :WHO asked, its :UNIT and :SECTION, its :PLACES as (shop
+place) and :FIND, (shop address) of the shop's own search; and the :ORDERS, as
+BHW/GROCERY/LIVE:ORDERS."
+  (let* ((run (live:current-run)) (shopping-p (eq (getf run :phase) :shopping)))
+    (list :run (getf run :number)
+          :shops (loop for (id name) in catalogue:*shops* collect (list id name))
+          :lines (and shopping-p
+                      (loop for line in (getf run :lines)
+                            for item = (live:find-item (getf line :item))
+                            when (plusp (getf line :buy))
+                              collect (list :item (getf line :item)
+                                            :name (getf line :name)
+                                            :unit (getf line :unit)
+                                            :buy (getf line :buy)
+                                            :who (format nil "~{~A~^, ~}"
+                                                         (loop for (who amount) in (getf line :who)
+                                                               collect (cat who " " (amount-text amount))))
+                                            :section (catalogue:section-name (getf line :section))
+                                            :places (getf item :places)
+                                            :find (loop for (id nil search) in catalogue:*shops*
+                                                        collect (list id (cat search
+                                                                              (hunchentoot:url-encode
+                                                                               (getf line :name) :utf-8)))))))
+          :orders (and shopping-p (live:orders)))))
+
+(defvar *text* nil "(REVISION VERSION TEXT) of the last SHOP-DATA made.")
+(defvar *text-lock* (bordeaux-threads:make-lock "grocery-list"))
+
+(defun current-text ()
+  (bordeaux-threads:with-lock-held (*text-lock*)
+    (let ((revision (live:revision)))
+      (unless (eql revision (first *text*))
+        (let* ((data (shop-data))
+               (version (subseq (ironclad:byte-array-to-hex-string
+                                 (ironclad:digest-sequence
+                                  :sha256 (flexi-streams:string-to-octets
+                                           (value-text data) :external-format :utf-8)))
+                                0 16)))
+          (setf *text* (list revision version (value-text (list* :version version data))))))
+      *text*)))
+
+(defun shop-version () (second (current-text)))
+
+(defun shop-text ()
+  "SHOP-DATA with its version, as the browser reads it."
+  (third (current-text)))
+
+(defun shopping-page ()
+  "The page's own part of the state, to begin with."
+  (list :all nil :done nil :open nil :amount 0 :aisle "" :undo nil :say nil))
+
+;;; What the browser runs too, from here on
+
+(define-local-function shop-key (path)
+  "Every shopping page of a browser has the one state."
+  (if path "grocery/shop" nil))
+
+(define-local-function shopper-in (path)
+  "The initials in PATH, /grocery/shop/BW, or NIL."
+  (let ((who (string-upcase (or (nth 3 (fields path "/")) ""))))
+    (if (and (<= 2 (length who)) (<= (length who) 5)
+             (every (lambda (part) (equal part "")) (fields who "ABCDEFGHIJKLMNOPQRSTUVWXYZ")))
+        who
+        nil)))
+
+(define-local-function shop-start (environment)
+  (if environment
+      (list (list :run 0 :shoppers nil :rows nil)
+            (list :all nil :done nil :open nil :amount 0 :aisle "" :undo nil :say nil))
+      nil))
+
+(define-local-function line-in (data item)
+  (find-if (lambda (line) (equal (getf line :item) item)) (getf data :lines)))
+
+(define-local-function shop-label (data shop)
+  (or (second (assoc-equal shop (getf data :shops))) "Not found"))
+
+(define-local-function place-of-row (row line shop)
+  "Where the item of ROW and LINE stands in SHOP, or NIL."
+  (if (and (getf row :aisle) (equal (getf row :aisle-shop) shop))
+      (getf row :aisle)
+      (second (assoc-equal shop (getf line :places)))))
+
+(define-local-function place-text (place)
+  "\"Aisle 12\" for \"12\"; a place with a name of its own as it is."
+  (if (holds-p (subseq place 0 1) '("0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+      (cat "Aisle " place)
+      place))
+
+(define-local-function section-of-shop (line shop)
+  "What LINE stands under in the list of SHOP."
+  (let ((place (second (assoc-equal shop (getf line :places)))))
+    (if place (place-text place) (getf line :section))))
+
+;;; What a tap does
+
+(define-local-function shop-result (state page)
+  "What SHOP-UPDATE returns."
+  (list state page t nil nil))
+
+(define-local-function open-sheet (state page data item)
+  (let ((row (row-of state item)) (line (line-in data item)))
+    (if (and row line)
+        (put (put (put page :open item)
+                  :amount (or (getf row :got) (getf line :buy)))
+             :aisle (or (place-of-row row line (getf row :shop)) ""))
+        page)))
+
+(define-local-function tick-tap (state page data item who now)
+  "A tap on ITEM's row: got, all of it; or not, after all."
+  (let ((row (row-of state item)) (line (line-in data item)))
+    (cond ((or (null row) (null line)) (shop-result state page))
+          ((getf row :got)
+           (shop-result (tick state item nil who now) (put page :undo nil)))
+          (t (shop-result (tick state item (getf line :buy) who now)
+                          (put page :undo item))))))
+
+(define-local-function shop-click (what argument state page data who now)
+  (let ((open (getf page :open)))
+    (cond
+      ((equal what "tick") (tick-tap state page data argument who now))
+      ((equal what "undo")
+       (shop-result (if (getf page :undo) (tick state (getf page :undo) nil who now) state)
+                    (put page :undo nil)))
+      ((equal what "all") (shop-result state (put page :all (not (getf page :all)))))
+      ((equal what "done") (shop-result state (put page :done (not (getf page :done)))))
+      ((equal what "open") (shop-result state (open-sheet state page data argument)))
+      ((equal what "close") (shop-result state (put page :open nil)))
+      ((null open) (shop-result state page))
+      ((equal what "less")
+       (shop-result state (put page :amount (step-amount (getf page :amount) -1))))
+      ((equal what "more")
+       (shop-result state (put page :amount (step-amount (getf page :amount) 1))))
+      ((equal what "got")
+       (shop-result (tick state open (getf page :amount) who now)
+                    (put (put page :open nil) :undo open)))
+      ((and (equal what "move")
+            (or (equal argument "none") (assoc-equal argument (getf data :shops))))
+       (shop-result (move-row state open argument who now)
+                    (put (put (put page :open nil) :undo nil)
+                         :say (cat (getf (line-in data open) :name) ": "
+                                   (if (equal argument "none")
+                                       "not found"
+                                       (cat "now on the list for "
+                                            (shop-label data argument)))))))
+      ((and (equal what "hand") (holds-p argument (getf state :shoppers)))
+       (shop-result (hand-row state open argument now) (put page :open nil)))
+      ((equal what "aisle")
+       (let ((aisle (trim (getf page :aisle))) (row (row-of state open)))
+         (if (or (equal aisle "") (> (length aisle) 24) (null row)
+                 (equal (getf row :shop) "none"))
+             (shop-result state page)
+             (shop-result (note-aisle state open (getf row :shop) aisle now) page))))
+      (t (shop-result state page)))))
+
+(define-local-function shop-update (event state page data environment)
+  "What EVENT makes of STATE and PAGE: see CLOG's SERVE-LOCALLY."
+  (let ((page (put page :say nil)) (who (shopper-in (getf environment :path)))
+        (what (second event)) (now (getf environment :now)))
+    (cond ((null who) (list state page nil nil nil))
+          ((eq (first event) :click) (shop-click what (third event) state page data who now))
+          ((and (eq (first event) :input) (equal what "aisle"))
+           (shop-result state (put page :aisle (third event))))
+          ((and (eq (first event) :key) (equal (nth 3 event) "aisle") (equal what "Enter"))
+           (shop-click "aisle" nil state page data who now))
+          ((and (eq (first event) :key) (equal what "Escape"))
+           (shop-result state (put page :open nil)))
+          (t (list state page nil nil nil)))))
+
+;;; What it shows
+
+(define-local-function mine-p (row who)
+  "True when the item of ROW is WHO's to get, or nobody's."
+  (or (null (getf row :for)) (equal (getf row :for) who)))
+
+(define-local-function rows-in (state data shop)
+  "The rows to be found in SHOP, in the order one comes by them; for \"none\"
+those neither shop has."
+  (remove-if-not (lambda (row) (and row (equal (getf row :shop) shop)))
+                 (mapcar (lambda (item) (row-of state item))
+                         (second (or (assoc-equal shop (getf data :orders))
+                                     (car (getf data :orders)))))))
+
+(define-local-function row-html (row line shop who)
+  (let ((item (getf row :item)) (place (place-of-row row line shop)))
+    (cat "<div class='gr-row" (if (getf row :got) " gr-got" "") "'>"
+         "<button class='gr-tick' data-do='tick' data-arg='" item "'>"
+         "<span class='gr-box'>" (if (getf row :got) "✓" "") "</span>"
+         "<span class='gr-what'><b>" (escape-text (getf line :name)) "</b><small>"
+         (escape-text (getf line :who))
+         (if (mine-p row who) "" (cat " · for " (getf row :for)))
+         (if (and (getf row :aisle)
+                  (not (equal place (second (assoc-equal shop (getf line :places))))))
+             (cat " · " (escape-text (place-text place)))
+             "")
+         "</small></span><span class='gr-much'>"
+         (escape-text (amount-of (or (getf row :got) (getf line :buy)) (getf line :unit)))
+         "</span></button><button class='gr-more' data-do='open' data-arg='" item
+         "' aria-label='More'>⋯</button></div>")))
+
+(define-local-function shop-rows-html (rows data shop who)
+  "ROWS under the places where they stand in SHOP."
+  (cat-all
+   (mapcar (lambda (entry)
+             (let* ((row (second entry)) (line (line-in data (getf row :item)))
+                    (here (section-of-shop line shop))
+                    (before (if (zerop (first entry))
+                                nil
+                                (section-of-shop
+                                 (line-in data (getf (nth (1- (first entry)) rows) :item))
+                                 shop))))
+               (cat (if (equal here before) "" (cat "<h3>" (escape-text here) "</h3>"))
+                    (row-html row line shop who))))
+           (enumerate rows))))
+
+(define-local-function shop-list-html (state page data who)
+  "The list, a shop after the other, and what neither had."
+  (cat-all
+   (mapcar (lambda (shop)
+             (let* ((rows (rows-in state data shop))
+                    (left (remove-if (lambda (row) (getf row :got)) rows))
+                    (shown (remove-if-not
+                            (lambda (row) (or (getf page :all) (mine-p row who)))
+                            (if (getf page :done) rows left))))
+               (if rows
+                   (cat "<h2>" (escape-text (shop-label data shop)) " <small>"
+                        (if left (cat (length left) " left") "all got")
+                        "</small></h2>"
+                        (cond (shown (shop-rows-html shown data shop who))
+                              (left "<p class='gr-quiet'>Nothing left for you here. Show everyone's, or share out what is left.</p>")
+                              (t "")))
+                   "")))
+           (append (mapcar #'car (getf data :shops)) (list "none")))))
+
+(define-local-function shopper-html (state data who me offset)
+  "How far the shopper WHO is."
+  (let* ((rows (remove-if-not (lambda (row) (and (equal (getf row :for) who)
+                                                 (not (equal (getf row :shop) "none"))))
+                              (getf state :rows)))
+         (got (remove-if-not (lambda (row) (getf row :got)) rows))
+         (last (last-by (getf state :rows) who nil))
+         (line (if last (line-in data (getf last :item)) nil)))
+    (cat "<div class='gr-shopper" (if (equal who me) " gr-me" "") "'><b>" who "</b> "
+         (length got) "/" (length rows)
+         "<progress max='" (max 1 (length rows)) "' value='" (length got) "'></progress><small>"
+         (if line
+             (cat (escape-text (section-of-shop line (getf last :shop))) ", "
+                  (clock-text (getf last :at) offset))
+             "not started")
+         "</small></div>")))
+
+(define-local-function sheet-buttons-html (state data row who)
+  "What else can be done with the item of ROW."
+  (cat (cat-all
+        (mapcar (lambda (shop)
+                  (if (equal (first shop) (getf row :shop))
+                      ""
+                      (cat "<button data-do='move' data-arg='" (first shop) "'>Not here: try "
+                           (escape-text (second shop)) "</button>")))
+                (getf data :shops)))
+       (if (equal (getf row :shop) "none")
+           ""
+           "<button data-do='move' data-arg='none'>Not found anywhere</button>")
+       (cat-all
+        (mapcar (lambda (other)
+                  (if (or (equal other (getf row :for))
+                          (and (equal other who) (null (getf row :for))))
+                      ""
+                      (cat "<button data-do='hand' data-arg='" other "'>"
+                           (if (equal other who) "I get this" (cat "Give to " other))
+                           "</button>")))
+                (getf state :shoppers)))))
+
+(define-local-function sheet-parts (state page data who)
+  "The sheet with what a shopper can say of one item."
+  (let* ((row (if (getf page :open) (row-of state (getf page :open)) nil))
+         (line (if row (line-in data (getf row :item)) nil))
+         (shop (getf row :shop)) (find (second (assoc-equal shop (getf line :find)))))
+    (list
+     (list "gl-sheet" :class (if line "gr-sheet gr-up" "gr-sheet"))
+     (list "gl-sheet-title" :html (escape-text (getf line :name)))
+     (list "gl-sheet-amount" :html
+           (if line (escape-text (amount-of (getf page :amount) (getf line :unit))) ""))
+     (list "gl-sheet-aisle" :html
+           (if (or (null line) (equal shop "none"))
+               ""
+               (cat "<label>Aisle at " (escape-text (shop-label data shop))
+                    " <input type='text' data-name='aisle' maxlength='24' autocomplete='off' value='"
+                    (escape-text (place-of-row row line shop))
+                    "' placeholder='12, or Dairy wall'></label><button data-do='aisle'>Save</button>")))
+     (list "gl-sheet-more" :html
+           (cat (if line (sheet-buttons-html state data row who) "")
+                (if find
+                    (cat "<a target='_blank' rel='noopener' href='" (escape-text find)
+                         "'>Find it on the shop's site</a>")
+                    ""))))))
+
+(define-local-function shop-notice (state data who)
+  "What the page says when there is no list to show, or \"\"."
+  (cond ((null data) "The list is not on this phone. Open this page once with a connection, before going, and it will be.")
+        ((null (getf state :rows)) "Nothing is being shopped for now. <a href='/grocery'>The list</a>")
+        ((not (eql (getf state :run) (getf data :run))) "The list has changed. It comes as soon as there is a connection.")
+        ((null who)
+         (cat "Who are you? "
+              (cat-all (mapcar (lambda (shopper)
+                                 (cat "<a class='gr-chip' href='/grocery/shop/" shopper "'>"
+                                      shopper "</a> "))
+                               (getf state :shoppers)))))
+        (t "")))
+
+(define-local-function shop-view (state page data environment)
+  "What the page shows: see CLOG's SERVE-LOCALLY."
+  (let* ((who (shopper-in (getf environment :path)))
+         (notice (shop-notice state data who)) (list-p (equal notice "")))
+    (append
+     (list
+      (list "gl-notice" :html notice)
+      (list "gl-shoppers" :html
+            (if list-p
+                (cat-all (mapcar (lambda (shopper)
+                                   (shopper-html state data shopper who (getf environment :offset)))
+                                 (getf state :shoppers)))
+                ""))
+      (list "gl-filters" :class (if list-p "gr-filters" "gr-filters gr-none"))
+      (list "gl-all" :class (if (getf page :all) "gr-on" ""))
+      (list "gl-done" :class (if (getf page :done) "gr-on" ""))
+      (list "gl-list" :html (if list-p (shop-list-html state page data who) ""))
+      (list "gl-say" :html
+            (cond ((getf page :say) (escape-text (getf page :say)))
+                  ((and (getf page :undo) list-p)
+                   (cat "Got " (escape-text (getf (line-in data (getf page :undo)) :name))
+                        " <button data-do='undo'>Undo</button>"))
+                  (t ""))))
+     (sheet-parts state (if list-p page (put page :open nil)) data who))))
+
+;;; The page's HTML, and serving it
+
+(defun shop-shell (prefix &key (top "") (buttons "") (foot ""))
+  "The page's HTML, its elements' ids starting with PREFIX, with what the
+server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
+  (cl-ppcre:regex-replace-all
+   "@@"
+   (concatenate 'string
+                "<div class='gr-page gr-shop'><header class='gr-head'><a href='/grocery'>Groceries</a>
+<span class='gr-ready'>✓ works without signal</span></header>" top
+                "<div id='@@-shoppers' class='gr-shoppers'></div>
+<p id='@@-notice' class='gr-notice'></p>
+<div id='@@-filters' class='gr-filters'><button id='@@-all' data-do='all'>Show everyone's</button>
+<button id='@@-done' data-do='done'>Show ticked</button>" buttons "</div>
+<div id='@@-list'></div>" foot "
+<div id='@@-say' class='gr-say' role='status'></div>
+<div id='@@-sheet' class='gr-sheet'><div class='gr-sheet-head'><h2 id='@@-sheet-title'></h2>
+<button data-do='close' aria-label='Close'>✕</button></div>
+<div class='gr-stepper'><button data-do='less' aria-label='Less'>−</button>
+<span id='@@-sheet-amount'></span><button data-do='more' aria-label='More'>+</button>
+<button class='gr-main' data-do='got'>Got this much</button></div>
+<div id='@@-sheet-aisle' class='gr-line'></div>
+<div id='@@-sheet-more' class='gr-buttons'></div></div></div>")
+   prefix))
+
+(defun serve ()
+  "Have /grocery/shop, whose route is there already, go on without the server."
+  (serve-locally
+   (list (make-local-page
+          :path "/grocery/shop" :title "Shopping" :data *list-path*
+          :styles '("/assets/global.css" "/assets/grocery.css")
+          :shell (shop-shell "gl"
+                             :top "<p class='gr-away'>No connection. Go on: what you tick is kept, and the others get it when there is one.</p>")
+          :key 'shop-key :start 'shop-start :update 'shop-update :view 'shop-view))
+   :scope "/grocery"))

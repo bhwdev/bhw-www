@@ -544,13 +544,14 @@ key:~:[null~;~:*~A~],start:~A,update:~A,view:~A},"
                 (script-name (local-page-view page))))
       (format out "]);~%})();~%"))))
 
-(defun worker-script (source version pages files)
-  "The service worker SOURCE (static-files/js/worker.js) told what to keep:
-the boot pages of PAGES, the data they read, and FILES, paths.  VERSION names
-all that, so that a browser that has another version's keeps this one's
+(defun worker-script (source version scope pages files)
+  "The service worker SOURCE (static-files/js/worker.js) told what to keep for
+SCOPE: the boot pages of PAGES, the data they read, and FILES, paths.  VERSION
+names all that, so that a browser that has another version's keeps this one's
 instead."
-  (format nil "const VERSION=~A,PAGES=~A||[],DATA=~A||[],FILES=~A||[];~%~A"
+  (format nil "const VERSION=~A,SCOPE=~A,PAGES=~A||[],DATA=~A||[],FILES=~A||[];~%~A"
           (value-text version)
+          (value-text scope)
           (value-text (mapcar #'local-page-path pages))
           (value-text (remove-duplicates (remove nil (mapcar #'local-page-data pages))
                                          :test #'string=))

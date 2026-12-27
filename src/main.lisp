@@ -27,6 +27,10 @@
                     ;; Not called here: named so that the program has
                     ;; LOAD-STAGING, which is run in production over Slynk.
                     (#:plp-import #:bhw/plp/import)
+                    (#:grocery-db #:bhw/grocery/database)
+                    (#:grocery-live #:bhw/grocery/live)
+                    (#:grocery-local #:bhw/grocery/local)
+                    (#:grocery #:bhw/grocery/pages)
                     (#:feeds-db #:bhw/feeds/database)
                     (#:feeds #:bhw/feeds/poller))
   (:export #:initialize-application
@@ -34,8 +38,9 @@
            #:application-toplevel)
   (:documentation
    "bhw-www's one process: the personal site, the bible reader, the Slack
-bot and the presenter, served by one web server: SITE-ACCEPTOR, the Hunchentoot
-acceptor of the fork of CLOG in clog/; and the feeds, which have no pages.
+bot, the presenter and the grocery list, served by one web server:
+SITE-ACCEPTOR, the Hunchentoot acceptor of the fork of CLOG in clog/; and the
+feeds, which have no pages.
 
 INITIALIZE-APPLICATION opens each part's database, starts the bot's
 reminder scheduler, the feeds' poller and the web server, and has each part
@@ -197,6 +202,17 @@ Last-Modified and answers an If-Modified-Since that names it with 304."
 
 ;;; The web server
 
+(defun data-response (request version text)
+  "The response to REQUEST with the JSON that the function TEXT gives, whose
+VERSION is its entity tag: 304 to a browser that has it."
+  (let ((etag (format nil "\"~A\"" version))
+        (if-none-match (hunchentoot:header-in :if-none-match request)))
+    (if (and if-none-match (etag-matches-p if-none-match etag))
+        (list 304 (list :etag etag) '())
+        (list 200 (list :content-type "application/json" :etag etag
+                        :cache-control "no-cache")
+              (list (funcall text))))))
+
 (defclass site-acceptor (conn:clog-acceptor)
   ()
   (:documentation "The web server: CLOG's, which serves the pages and files,
@@ -227,15 +243,13 @@ the connection, whose unread body would be taken for the next request."
           ;; CLOG's file server does not reach.
           ((plp-live:image-file (getf env :path-info))
            (conn:serve-static-file acceptor (plp-live:image-file (getf env :path-info))))
-          ;; What the presenter's pages go on with when they lose the server.
+          ;; What the presenter's pages, and the shopping, go on with when they
+          ;; lose the server.
           ((equal (getf env :path-info) plp-local:*songs-path*)
-           (let ((etag (format nil "\"~A\"" (plp-local:songs-version)))
-                 (if-none-match (hunchentoot:header-in :if-none-match request)))
-             (if (and if-none-match (etag-matches-p if-none-match etag))
-                 (reply (list 304 (list :etag etag) '()))
-                 (reply (list 200 (list :content-type "application/json" :etag etag
-                                        :cache-control "no-cache")
-                              (list (plp-local:songs-text)))))))
+           (reply (data-response request (plp-local:songs-version) #'plp-local:songs-text)))
+          ((equal (getf env :path-info) grocery-local:*list-path*)
+           (reply (data-response request (grocery-local:shop-version)
+                                 #'grocery-local:shop-text)))
           (t
            (call-next-method)))))
 
@@ -310,6 +324,8 @@ source, are not served."
   (bot:start-reminder-scheduler)
   (plp-db:open-database)
   (plp-db:load-config)
+  (grocery-db:open-database)
+  (grocery-live:open-lists)
   (feeds-db:open-database)
   (feeds:start-poller)
   (initialize 'pages:on-index-handler
@@ -321,6 +337,7 @@ source, are not served."
   (pages:register-routes)
   (reader:register-routes)
   (plp:register-routes)
+  (grocery:register-routes)
   (conn:add-plugin-path "^/assets/"
                         (namestring (asdf:system-relative-pathname :bhw "./")))
   (conn:add-plugin-path "^/favicon\\.ico"
@@ -353,6 +370,8 @@ Idempotent."
   (bible-db:close-database)
   (bot-db:close-database)
   (plp-db:close-database)
+  (grocery-live:close-lists)
+  (grocery-db:close-database)
   (feeds-db:close-database)
   t)
 

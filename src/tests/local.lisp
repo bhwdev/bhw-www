@@ -9,9 +9,11 @@
                 #:leave-temp-data-root #:generator #:below #:chance #:pick)
   (:import-from #:clog-local #:read-value #:value-text #:field #:local-form-script)
   (:local-nicknames (#:conn #:clog-connection)
+                    (#:console #:bhw/plp/console)
                     (#:db #:bhw/plp/database)
                     (#:live #:bhw/plp/live)
                     (#:local #:bhw/plp/local)
+                    (#:screen #:bhw/plp/screen)
                     (#:session #:bhw/plp/session)
                     (#:song #:bhw/plp/song))
   (:documentation
@@ -336,7 +338,7 @@ print(JSON.stringify([r,f_view(s,p,data,env)]));}"
             (let ((flats (song:flat-key-p (song:transpose-chord (song:song-key written)
                                                                 semitones))))
               (expect-equal (mapcar (lambda (slide)
-                                      (bhw/plp/console:chart-card-html
+                                      (console:chart-card-html
                                        slide :semitones semitones :flats flats))
                                     (song:deck-chart (song:song-deck written)))
                             (mapcar (lambda (slide)
@@ -360,7 +362,7 @@ print(JSON.stringify([r,f_view(s,p,data,env)]));}"
                              ("/plp/screen/" nil) ("/plp" nil) ("/plp/screen/a/b" nil)
                              ("/plp/console/abc" nil) ("/plp/console/abc-123" nil))
         do (expect-equal code (local:room-key path) :description path)
-           (expect-equal (bhw/plp/screen:path-code
+           (expect-equal (screen:path-code
                           path (if (search "screen" path) "/plp/screen/" "/plp/console/"))
                          (local:room-key path)))
   ;; the front page makes one

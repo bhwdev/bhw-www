@@ -9,6 +9,7 @@
                 #:head-element #:html-document)
   (:export #:with-page-chrome
            #:link-global-stylesheet
+           #:apply-theme
            #:escape-html
            #:request-header
            #:theme-preference
@@ -151,17 +152,22 @@ so that it needs no script."
   (create-child parent
                 "<footer><hr><div class='copyright-container'><div class='copyright'>Copyright (c) 2021  Ben H. W.</div></div></footer>"))
 
+(defun apply-theme (body)
+  "State the colour theme the reader's cookie names on BODY's page, link the
+dark palette if it needs that, and return the theme."
+  (let* ((document (html-document body))
+         (theme (cookie-theme (clog:request-header body "cookie")))
+         (dark (dark-stylesheet theme)))
+    (when dark
+      (create-child (head-element document) dark))
+    (setf (attribute (document-element document) "data-theme-pref") theme)))
+
 (defun with-page-chrome (body content-fn)
   "Set up a page with navbar, main content area, and footer, in the colour
 theme the reader's cookie names.  CONTENT-FN is called with the main content
 div as argument."
-  (let* ((document (html-document body))
-         (theme (cookie-theme (clog:request-header body "cookie")))
-         (dark (dark-stylesheet theme)))
-    (link-global-stylesheet document)
-    (when dark
-      (create-child (head-element document) dark))
-    (setf (attribute (document-element document) "data-theme-pref") theme)
+  (link-global-stylesheet (html-document body))
+  (let ((theme (apply-theme body)))
     (create-navbar body theme)
     (let ((main (create-div body :class "main")))
       (funcall content-fn main))
