@@ -106,7 +106,10 @@ grouped as upstream's sections were; CLOG's manual is upstream's.
   told, what it has become and how long ago ("L:"); the handler of
   =set-on-local= settles them, and the page is shown the server's drawing once
   that is up to date. A service worker keeps the boot pages, scripts, data and
-  files, so that the page also opens without the server. Each scope served has
+  files, so that the page also opens without the server. A page's =status=
+  function gives the text of its elements with a =data-clog-status= attribute
+  from whether it has the server and how long ago the two last agreed (the
+  answer to a ping counts), whoever draws the rest. Each scope served has
   a script, a worker and a cache of its own, so that a browser keeps only what it
   opens. A connection that
   does not open in ten seconds is given up and tried again, on any page.

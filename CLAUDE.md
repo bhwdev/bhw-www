@@ -53,7 +53,10 @@ systems under `src/`:
   its parts holds (`pages::open-page`), drawn again after any change where they
   differ; events come by `data-do` and `data-name` attributes
   (`clog:set-on-page-events`), so nothing typed in may stand in a part that
-  another's change draws again. The shopping page is one definition: `local`'s
+  another's change draws again, but for a field whose value is a part of its own
+  (`:value`), named by its id: `open-page` knows what was typed there and does not
+  send it back. The day of the next trip is the list's `:trip`, a date as text,
+  which `next-run` moves on two weeks. The shopping page is one definition: `local`'s
   `shop-update` and `shop-view` run in the browser without the server and on the
   server with it (ids `gl-` there, `gs-` here), so a change goes in one place;
   what needs the server is in `pages:on-shop`. A row's three registers (got,

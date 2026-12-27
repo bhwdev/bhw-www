@@ -14,13 +14,13 @@
   (:import-from #:ironclad)
   (:import-from #:bhw/plp/session #:clock-text)
   (:import-from #:bhw/grocery/run
-                #:amount-text #:amount-of #:step-amount #:row-of #:tick #:move-row
+                #:amount-text #:amount-of #:parse-amount #:step-amount #:row-of #:tick #:move-row
                 #:hand-row #:note-aisle #:last-by)
   (:local-nicknames (#:catalogue #:bhw/grocery/catalogue)
                     (#:live #:bhw/grocery/live))
   (:export #:*list-path* #:shop-data #:shop-version #:shop-text
            #:shopping-page #:shopper-in #:shop-shell #:serve
-           #:shop-key #:shop-start #:shop-update #:shop-view)
+           #:shop-key #:shop-start #:shop-update #:shop-view #:shop-status)
   (:documentation
    "The shopping page, /grocery/shop/INITIALS: what a tap on it does
 \(SHOP-UPDATE) and what it shows (SHOP-VIEW).  Shops are where a phone loses its
@@ -31,7 +31,7 @@ SERVE-LOCALLY); and when it has one the server runs the same two
 Their state is the shopping (BHW/GROCERY/RUN:SHOPPING), which the shoppers
 share; the page's own part is a plist: :ALL to show the other's items too,
 :DONE to show those got, :OPEN the item whose sheet is open, :AMOUNT and :AISLE
-as set there, :UNDO the item last ticked and :SAY.  The data are what the list
+as typed there, :UNDO the item last ticked and :SAY.  The data are what the list
 says of each item, and the way through the shops (SHOP-DATA)."))
 
 (in-package #:bhw/grocery/local)
@@ -93,7 +93,7 @@ BHW/GROCERY/LIVE:ORDERS."
 
 (defun shopping-page ()
   "The page's own part of the state, to begin with."
-  (list :all nil :done nil :open nil :amount 0 :aisle "" :undo nil :say nil))
+  (list :all t :done nil :open nil :amount "" :aisle "" :undo nil :say nil))
 
 ;;; What the browser runs too, from here on
 
@@ -112,7 +112,7 @@ BHW/GROCERY/LIVE:ORDERS."
 (define-local-function shop-start (environment)
   (if environment
       (list (list :run 0 :shoppers nil :rows nil)
-            (list :all nil :done nil :open nil :amount 0 :aisle "" :undo nil :say nil))
+            (list :all t :done nil :open nil :amount "" :aisle "" :undo nil :say nil))
       nil))
 
 (define-local-function line-in (data item)
@@ -148,7 +148,7 @@ BHW/GROCERY/LIVE:ORDERS."
   (let ((row (row-of state item)) (line (line-in data item)))
     (if (and row line)
         (put (put (put page :open item)
-                  :amount (or (getf row :got) (getf line :buy)))
+                  :amount (amount-text (or (getf row :got) (getf line :buy))))
              :aisle (or (place-of-row row line (getf row :shop)) ""))
         page)))
 
@@ -160,6 +160,21 @@ BHW/GROCERY/LIVE:ORDERS."
            (shop-result (tick state item nil who now) (put page :undo nil)))
           (t (shop-result (tick state item (getf line :buy) who now)
                           (put page :undo item))))))
+
+(define-local-function step-typed (page data delta)
+  "PAGE with the amount typed in its sheet one more or less."
+  (put page :amount
+       (amount-text (step-amount (or (parse-amount (getf page :amount))
+                                     (getf (line-in data (getf page :open)) :buy) 4)
+                                 delta))))
+
+(define-local-function got-typed (state page item who now)
+  "ITEM got, as much of it as is typed in its sheet."
+  (let ((amount (parse-amount (getf page :amount))))
+    (if (and amount (plusp amount))
+        (shop-result (tick state item amount who now)
+                     (put (put page :open nil) :undo item))
+        (shop-result state (put page :say "An amount is a number such as 2, 1.5 or 1/2.")))))
 
 (define-local-function shop-click (what argument state page data who now)
   (let ((open (getf page :open)))
@@ -174,12 +189,10 @@ BHW/GROCERY/LIVE:ORDERS."
       ((equal what "close") (shop-result state (put page :open nil)))
       ((null open) (shop-result state page))
       ((equal what "less")
-       (shop-result state (put page :amount (step-amount (getf page :amount) -1))))
+       (shop-result state (step-typed page data -1)))
       ((equal what "more")
-       (shop-result state (put page :amount (step-amount (getf page :amount) 1))))
-      ((equal what "got")
-       (shop-result (tick state open (getf page :amount) who now)
-                    (put (put page :open nil) :undo open)))
+       (shop-result state (step-typed page data 1)))
+      ((equal what "got") (got-typed state page open who now))
       ((and (equal what "move")
             (or (equal argument "none") (assoc-equal argument (getf data :shops))))
        (shop-result (move-row state open argument who now)
@@ -207,6 +220,10 @@ BHW/GROCERY/LIVE:ORDERS."
           ((eq (first event) :click) (shop-click what (third event) state page data who now))
           ((and (eq (first event) :input) (equal what "aisle"))
            (shop-result state (put page :aisle (third event))))
+          ((and (eq (first event) :input) (equal what "amount"))
+           (shop-result state (put page :amount (third event))))
+          ((and (eq (first event) :key) (equal (nth 3 event) "amount") (equal what "Enter"))
+           (shop-click "got" nil state page data who now))
           ((and (eq (first event) :key) (equal (nth 3 event) "aisle") (equal what "Enter"))
            (shop-click "aisle" nil state page data who now))
           ((and (eq (first event) :key) (equal what "Escape"))
@@ -325,8 +342,12 @@ those neither shop has."
     (list
      (list "gl-sheet" :class (if line "gr-sheet gr-up" "gr-sheet"))
      (list "gl-sheet-title" :html (escape-text (getf line :name)))
-     (list "gl-sheet-amount" :html
-           (if line (escape-text (amount-of (getf page :amount) (getf line :unit))) ""))
+     (list "gl-amount" :value (getf page :amount))
+     (list "gl-sheet-unit" :html
+           (if (or (null line) (equal (getf line :unit) ""))
+               ""
+               (cat "× " (escape-text (getf line :unit)))))
+     (list "gl-sheet-say" :html (if line (escape-text (getf page :say)) ""))
      (list "gl-sheet-aisle" :html
            (if (or (null line) (equal shop "none"))
                ""
@@ -379,6 +400,20 @@ those neither shop has."
                   (t ""))))
      (sheet-parts state (if list-p page (put page :open nil)) data who))))
 
+(define-local-function ago-text (seconds)
+  (cond ((< seconds 60) "just now")
+        ((< seconds 120) "1 minute ago")
+        ((< seconds 7200) (cat (floor seconds 60) " minutes ago"))
+        ((< seconds 172800) (cat (floor seconds 3600) " hours ago"))
+        (t (cat (floor seconds 86400) " days ago"))))
+
+(define-local-function shop-status (online-p seconds)
+  "What the page says of its connection: whether it has one, and that it had the
+list as the server has it SECONDS ago, or NIL if it never did."
+  (cat (if online-p "" "No signal, not syncing")
+       (if (or online-p (null seconds)) "" " · ")
+       (if seconds (cat (if online-p "Last" "last") " synced " (ago-text seconds)) "")))
+
 ;;; The page's HTML, and serving it
 
 (defun shop-shell (prefix &key (top "") (buttons "") (foot ""))
@@ -388,7 +423,7 @@ server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
    "@@"
    (concatenate 'string
                 "<div class='gr-page gr-shop'><header class='gr-head'><a href='/grocery'>Groceries</a>
-<span class='gr-ready'>✓ works without signal</span></header>" top
+<span class='gr-sync' data-clog-status></span></header>" top
                 "<div id='@@-shoppers' class='gr-shoppers'></div>
 <p id='@@-notice' class='gr-notice'></p>
 <div id='@@-filters' class='gr-filters'><button id='@@-all' data-do='all'>Show everyone's</button>
@@ -398,8 +433,10 @@ server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
 <div id='@@-sheet' class='gr-sheet'><div class='gr-sheet-head'><h2 id='@@-sheet-title'></h2>
 <button data-do='close' aria-label='Close'>✕</button></div>
 <div class='gr-stepper'><button data-do='less' aria-label='Less'>−</button>
-<span id='@@-sheet-amount'></span><button data-do='more' aria-label='More'>+</button>
+<input type='text' id='@@-amount' data-name='amount' inputmode='decimal' size='4' maxlength='8' autocomplete='off' aria-label='How much'>
+<button data-do='more' aria-label='More'>+</button><small id='@@-sheet-unit'></small>
 <button class='gr-main' data-do='got'>Got this much</button></div>
+<p id='@@-sheet-say' class='gr-notice'></p>
 <div id='@@-sheet-aisle' class='gr-line'></div>
 <div id='@@-sheet-more' class='gr-buttons'></div></div></div>")
    prefix))
@@ -412,5 +449,6 @@ server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
           :styles '("/assets/global.css" "/assets/grocery.css")
           :shell (shop-shell "gl"
                              :top "<p class='gr-away'>No connection. Go on: what you tick is kept, and the others get it when there is one.</p>")
-          :key 'shop-key :start 'shop-start :update 'shop-update :view 'shop-view))
+          :key 'shop-key :start 'shop-start :update 'shop-update :view 'shop-view
+          :status 'shop-status))
    :scope "/grocery"))

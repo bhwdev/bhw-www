@@ -40,8 +40,7 @@
 .gr-none { display: none !important; }
 .gr-quiet { opacity: 0.85; font-size: 0.95rem; }
 .gr-notice:not(:empty) { font-weight: bold; }
-.gr-ready { visibility: hidden; font-size: 0.85rem; }
-html.clog-local-ready .gr-ready { visibility: visible; }
+.gr-sync { font-size: 0.85rem; text-align: right; }
 .gr-away { font-weight: bold; }
 
 /* What is tapped: 44 px at least. */
@@ -62,6 +61,38 @@ html.clog-local-ready .gr-ready { visibility: visible; }
 .gr-page button.gr-plain { background: none; border: none; text-decoration: underline; color: inherit; }
 .gr-page button.gr-on, .gr-chip.gr-signed { background: var(--link); color: var(--page-bg); }
 .gr-page :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+
+/* The date is shown as text; the input over it, unseen, opens the picker
+   wherever it is tapped. */
+.gr-date {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.8rem;
+  border: 1px solid var(--button-border);
+  border-radius: 0.5rem;
+}
+.gr-date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.gr-date input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.gr-date:focus-within { outline: 3px solid var(--link); outline-offset: 2px; }
 
 .gr-chips, .gr-links, .gr-buttons, .gr-filters, .gr-line, .gr-join {
   display: flex;
@@ -98,10 +129,11 @@ html.clog-local-ready .gr-ready { visibility: visible; }
 .gr-what small { display: block; font-size: 0.85rem; }
 .gr-much { font-weight: bold; text-align: right; }
 .gr-number small { display: block; font-size: 0.75rem; }
+.gr-page button.gr-safety { min-height: 32px; padding: 0 0.3rem; }
 .gr-counted .gr-number { outline: 2px solid var(--link); }
 
 .gr-stepper { display: flex; align-items: center; gap: 0.35rem; }
-.gr-stepper > span { min-width: 2.2rem; text-align: center; font-weight: bold; }
+.gr-page .gr-stepper input[type="text"] { width: 3.6rem; padding: 0.35rem 0.2rem; text-align: center; font-weight: bold; }
 .gr-stepper button { min-width: 44px; padding: 0; }
 .gr-stepper button.gr-main { padding: 0 0.8rem; margin-left: auto; }
 

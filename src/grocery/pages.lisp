@@ -9,6 +9,7 @@
                 #:html-document #:inner-html #:local-state #:location #:post #:print-window
                 #:request-path #:set-on-local #:set-on-new-window #:set-on-page-events
                 #:title #:url #:value #:window)
+  (:import-from #:cl-ppcre)
   (:import-from #:clog-local #:cat #:fields #:put)
   (:import-from #:bhw/site/layout #:escape-html)
   (:import-from #:bhw/plp/session #:clock-text)
@@ -60,7 +61,10 @@ PAGE-TITLE, and keep search engines from indexing it."
 (defun open-page (body page-title shell parts &key on-event before-draw)
   "Show SHELL, HTML, as BODY's page, with PARTS, a function of no arguments that
 gives a list of (id kind text), what the element ID holds: KIND is :HTML, :VALUE,
-or an attribute.  They are drawn at once, after each change to the lists and
+or an attribute.  A field with a :VALUE has for its id three characters and its
+data-name, so that what is typed in it is known to be there and is not sent back,
+over what has been typed since; one that stands in an :HTML part comes after it
+in the list, with that part's id and a hyphen before its own.  They are drawn at once, after each change to the lists and
 after each event, which ON-EVENT is called with; BEFORE-DRAW is called before.
 Returns a function that gives the element of an id."
   (setup-page body page-title)
@@ -71,6 +75,18 @@ Returns a function that gives the element of an id."
                (or (gethash id elements)
                    (setf (gethash id elements)
                          (attach-as-child root id :clog-type 'clog-form-element))))
+             (forget-within (id)
+               ;; The fields of a part drawn again are other elements, and empty.
+               (let ((prefix (cat id "-")))
+                 (loop for key in (loop for key being the hash-keys of drawn collect key)
+                       when (and (eq (cdr key) :value) (uiop:string-prefix-p prefix (car key)))
+                         do (remhash key drawn)
+                            (remhash (car key) elements))))
+             (typed (event)
+               (when (eq (first event) :input)
+                 (loop for key being the hash-keys of drawn
+                       when (and (eq (cdr key) :value) (string= (second event) (car key) :start2 3))
+                         do (setf (gethash key drawn) (third event)))))
              (draw ()
                (when before-draw (funcall before-draw))
                (loop for (id kind text) in (funcall parts)
@@ -78,12 +94,14 @@ Returns a function that gives the element of an id."
                      unless (equal text (gethash key drawn))
                        do (setf (gethash key drawn) text)
                           (case kind
-                            (:html (setf (inner-html (element id)) text))
+                            (:html (setf (inner-html (element id)) text)
+                             (forget-within id))
                             (:value (setf (value (element id)) text))
                             (t (setf (attribute (element id) (string-downcase kind)) text))))))
       (draw)
       (when on-event
         (set-on-page-events root (lambda (event)
+                                   (typed event)
                                    (funcall on-event event)
                                    (draw))))
       ;; A change is drawn in this page's thread, whichever made it.
@@ -135,11 +153,35 @@ as \"Sun 27 Dec 2026\"."
         for here = (remove id things :key section-of :test-not #'equal)
         when here collect (cons id here)))
 
+;;; The day of the next trip, on two pages
+
+(defun trip-html (prefix)
+  "The line with the day, which opens the browser's date picker."
+  (format nil "<p>Next grocery trip: <label class='gr-date'><b id='~A-trip-day'></b><input type='date' id='~:*~A-trip' data-name='trip' aria-label='Day of the next grocery trip'></label></p>"
+          prefix))
+
+(defun trip-parts (prefix page)
+  (let ((date (getf (live:current-run) :trip)))
+    (list (list (cat prefix "-trip-day") :html
+                (if date (day-text (run:date-time date) 0) "choose a day"))
+          (list (cat prefix "-trip") :value (or (getf page :trip) date "")))))
+
+(defun trip-event (event page)
+  "PAGE after EVENT, which may set the day.  What is no day yet, as while a year
+is typed, is kept in PAGE's :TRIP."
+  (destructuring-bind (kind what &optional text &rest more) event
+    (declare (ignore more))
+    (cond ((not (and (eq kind :input) (equal what "trip"))) (put page :trip nil))
+          ((or (string= text "") (run:date-time text))
+           (live:change-run #'run:set-trip (and (string/= text "") text))
+           (put page :trip nil))
+          (t (put page :trip (bounded text))))))
+
 ;;; The front page
 
 (defun front-parts (page)
   (let* ((run (live:current-run)) (open-p (eq (getf run :phase) :open)))
-    (list
+    (list*
      (list "gf-phase" :html
            (cond (open-p "Ask for what you want. It counts once you have put your initials to it.")
                  ((getf run :shoppers)
@@ -170,20 +212,21 @@ as \"Sun 27 Dec 2026\"."
                                                      (escape-html (who-text (getf line :who)))
                                                      (escape-html (amount-of (getf line :asked)
                                                                              (getf line :unit)))))))
-                 "<p class='gr-quiet'>Nothing is asked for yet.</p>"))))))
+                 "<p class='gr-quiet'>Nothing is asked for yet.</p>")))
+     (trip-parts "gf" page))))
 
 (defparameter *front-shell*
-  (format nil "<div class='gr-page'>~A<h1>Grocery list</h1><p id='gf-phase'></p>
+  (format nil "<div class='gr-page'>~A<h1>Grocery list</h1>~A<p id='gf-phase'></p>
 <h2>Who are you?</h2><div id='gf-people' class='gr-chips'></div>
 <div class='gr-line'><input type='text' id='gf-who' data-name='who' maxlength='5' size='6' placeholder='Initials' autocapitalize='characters' autocomplete='off'>
 <button class='gr-main' data-do='go'>That is me</button></div><p id='gf-say' class='gr-notice'></p>
 <p id='gf-waiting' class='gr-quiet'></p>
 <nav class='gr-links'><a href='/grocery/check'>Final check</a><a href='/grocery/shop'>Shopping</a>
 <a href='/grocery/print'>Print</a><a href='/grocery/items'>Items &amp; aisles</a><a href='/grocery/past'>Past lists</a></nav>
-<h2>Asked for so far</h2><div id='gf-list'></div></div>" (head-html)))
+<h2>Asked for so far</h2><div id='gf-list'></div></div>" (head-html) (trip-html "gf")))
 
 (defun on-front (body)
-  (let ((page (list :who "" :say nil)))
+  (let ((page (list :who "" :say nil :trip nil)))
     (flet ((go-on ()
              (let ((who (run:read-initials (getf page :who))))
                (if who
@@ -191,7 +234,7 @@ as \"Sun 27 Dec 2026\"."
                    (setf page (put page :say "Initials are two to five letters."))))))
       (open-page body "Grocery list" *front-shell* (lambda () (front-parts page))
                  :on-event (lambda (event)
-                             (setf page (put page :say nil))
+                             (setf page (trip-event event (put page :say nil)))
                              (cond ((equal (subseq event 0 2) '(:input "who"))
                                     (setf page (put page :who (bounded (third event)))))
                                    ((equal (subseq event 0 2) '(:click "go")) (go-on))
@@ -220,11 +263,30 @@ KIND, an item, if given."
             amount (getf item :kind-p) (getf item :id) (escape-html (getf item :name))
             (getf item :kind-p) (and amount (amount-text amount)))))
 
+(defun ask-html (id item amount open-p)
+  "The row of ITEM, which a member asks for.  Its amount, while it can change, is
+a field, which holds what MEMBER-PARTS says apart: a change to it does not draw
+the rows again under the finger."
+  (format nil "<div class='gr-item'><span class='gr-what'><b>~A</b>~@[<small>~A</small>~]</span>~A</div>"
+          (escape-html (getf item :name))
+          (and (string/= (getf item :unit) "") (escape-html (getf item :unit)))
+          (if open-p
+              (format nil "<span class='gr-stepper'><button data-do='less' data-arg='~A' aria-label='Less'>−</button><input type='text' id='gm-asks-~:*~A' data-name='asks-~:*~A' inputmode='decimal' size='4' maxlength='8' autocomplete='off' aria-label='How much'><button data-do='more' data-arg='~:*~A' aria-label='More'>+</button><button data-do='drop' data-arg='~:*~A' aria-label='Remove'>✕</button></span>"
+                      id)
+              (format nil "<span class='gr-much'>~A</span>" (amount-text amount)))))
+
+(defun typing-notice (text)
+  "What to say of TEXT, typed as an amount: nothing while it may become one."
+  (if (or (run:parse-amount text) (cl-ppcre:scan "\\A[0-9 .,/¼½¾]{0,6}\\z" text))
+      ""
+      "An amount is a number such as 2, 1.5 or 1/2."))
+
 (defun member-parts (who page)
   (let* ((run (live:current-run)) (open-p (eq (getf run :phase) :open))
          (signed (run:signed-p run who)) (asks (run:asks-of run who))
          (query (string-trim " " (getf page :query)))
          (kind (and (getf page :kind) (live:find-item (getf page :kind))))
+         (typing (getf page :typing))
          (searching (or kind (string/= query ""))))
     (append
      (list
@@ -233,19 +295,15 @@ KIND, an item, if given."
                   (signed "Your initials are on it: this counts. You can still change it.")
                   (asks "None of this counts until you put your initials to it. What you had last time is here already: change what is different.")
                   (t "Add what you want, then put your initials to it.")))
-      (list "gm-say" :html (escape-html (or (getf page :say) "")))
+      (list "gm-say" :html (escape-html (or (getf page :say)
+                                            (and typing (typing-notice (second typing)))
+                                            "")))
       (list "gm-asks" :html
             (join-html
              (loop for (id amount) in asks
                    for item = (live:find-item id)
                    when item
-                     collect (format nil "<div class='gr-item'><span class='gr-what'><b>~A</b>~@[<small>~A</small>~]</span>~:[<span class='gr-much'>~A</span>~;<span class='gr-stepper'><button data-do='less' data-arg='~A' aria-label='Less'>−</button><span>~A</span><button data-do='more' data-arg='~2:*~A' aria-label='More'>+</button><button data-do='drop' data-arg='~:*~A' aria-label='Remove'>✕</button></span>~]</div>"
-                                     (escape-html (getf item :name))
-                                     (and (string/= (getf item :unit) "")
-                                          (escape-html (getf item :unit)))
-                                     open-p
-                                     (if open-p id (amount-text amount))
-                                     (amount-text amount)))))
+                     collect (ask-html id item amount open-p))))
       (list "gm-add" :class (if open-p "" "gr-none"))
       (list "gm-search" :placeholder
             (if kind
@@ -265,6 +323,8 @@ KIND, an item, if given."
                 ""))
       (list "gm-new" :class (if searching "gr-line" "gr-line gr-none"))
       (list "gm-section" :class (if kind "gr-none" ""))
+      (list "gm-own" :value (getf page :own))
+      (list "gm-own-say" :html (escape-html (or (getf page :own-say) "")))
       (list "gm-sections" :class (if searching "gr-none" ""))
       (list "gm-sign" :html
             (cond ((not open-p) "")
@@ -276,6 +336,12 @@ KIND, an item, if given."
                    (format nil "Take ~A and all of this off the list for good? <button data-do='leave'>Remove ~:*~A</button> <button data-do='stay'>No</button>" who))
                   (t (format nil "<button class='gr-plain' data-do='leaving'>~A has moved out</button>"
                              who)))))
+     (trip-parts "gm" page)
+     (when open-p
+       (loop for (id amount) in asks
+             when (live:find-item id)
+               collect (list (cat "gm-asks-" id) :value
+                             (if (equal id (first typing)) (second typing) (amount-text amount)))))
      (loop for (section) in catalogue:*sections*
            collect (list (format nil "gm-~A" section) :html
                          (join-html
@@ -284,17 +350,24 @@ KIND, an item, if given."
                                           (not (getf item :hidden)))
                                   collect (chip-html item asks))))))))
 
+(defun own-html ()
+  "Under \"Other\": what is on no list yet, written in, and the section it is of."
+  (format nil "<div class='gr-line'><input type='text' id='gm-own' data-name='own' maxlength='60' autocomplete='off' placeholder='Something not listed' aria-label='Something not listed'>
+<label>It belongs under <select id='gm-own-section' data-name='own-section'>~A</select></label><button data-do='own'>Add</button></div><p id='gm-own-say' class='gr-notice'></p>"
+          (section-options "other")))
+
 (defun member-shell (who)
-  (format nil "<div class='gr-page'>~A<h1>~A wants</h1><p id='gm-state'></p>
+  (format nil "<div class='gr-page'>~A<h1>~A wants</h1>~A<p id='gm-state'></p>
 <div id='gm-asks'></div><p id='gm-say' class='gr-notice'></p>
 <div id='gm-add'><h2>Add</h2>
 <div class='gr-line'><input type='text' id='gm-search' data-name='query' maxlength='60' autocomplete='off'></div>
 <div id='gm-found' class='gr-chips'></div>
 <div id='gm-new'><select id='gm-section' data-name='section'>~A</select><button data-do='new'>Add as new</button></div>
-<div id='gm-sections'>~{~{<details><summary>~A</summary><div id='gm-~A' class='gr-chips'></div></details>~}~}</div></div>
+<div id='gm-sections'>~{~{<details><summary>~A</summary>~A<div id='gm-~A' class='gr-chips'></div></details>~}~}</div></div>
 <div id='gm-leave' class='gr-quiet'></div><div id='gm-sign' class='gr-sign'></div></div>"
-          (head-html who) who (section-options "other")
-          (loop for (id name) in catalogue:*sections* collect (list (escape-html name) id))))
+          (head-html who) who (trip-html "gm") (section-options "other")
+          (loop for (id name) in catalogue:*sections*
+                collect (list (escape-html name) (if (equal id "other") (own-html) "") id))))
 
 (defun path-part (body place)
   "The PLACEth part of BODY's path: \"BW\" is the third of /grocery/for/BW."
@@ -309,7 +382,8 @@ KIND, an item, if given."
   (let ((who (run:read-initials (path-part body 3))))
     (if (null who)
         (no-such-page body "Whose list? <a href='/grocery'>Start here</a>.")
-        (let ((page (list :query "" :section "other" :kind nil :say nil :leaving nil))
+        (let ((page (list :query "" :section "other" :kind nil :say nil :leaving nil
+                          :own "" :own-section "other" :own-say nil :typing nil :trip nil))
               (element nil))
           (labels ((change (function &rest arguments)
                      (apply #'live:change-run function who arguments))
@@ -331,7 +405,23 @@ KIND, an item, if given."
                        (unless (string= (catalogue:slug name) "")
                          (add (live:new-item name (getf page :section)
                                              (and (getf page :kind)
-                                                  (live:find-item (getf page :kind)))))))))
+                                                  (live:find-item (getf page :kind))))))))
+                   (add-own ()
+                     (let ((item (live:new-item (getf page :own) (getf page :own-section))))
+                       (when item
+                         (add item)
+                         (setf page (put (put page :own "") :own-say
+                                         (format nil "~A is on your list, under ~A."
+                                                 (getf item :name)
+                                                 (catalogue:section-name (getf item :section))))))))
+                   (type-amount (id text)
+                     ;; It counts as it is typed; the field keeps what was typed
+                     ;; until something else is done.
+                     (when (amount id)
+                       (setf page (put page :typing (list id text)))
+                       (let ((amount (run:parse-amount text)))
+                         (when (and amount (plusp amount))
+                           (change #'run:ask id amount))))))
             (setf element
                   (open-page
                    body (format nil "Groceries for ~A" who) (member-shell who)
@@ -339,15 +429,23 @@ KIND, an item, if given."
                    :on-event
                    (lambda (event)
                      (destructuring-bind (kind what &optional argument field) event
-                       (setf page (put page :say nil))
+                       (setf page (trip-event event (put (put (put page :say nil) :own-say nil)
+                                                         :typing nil)))
                        (when (eq (getf (live:current-run) :phase) :open)
                          (ecase kind
                            (:input
                             (cond ((equal what "query")
                                    (setf page (put page :query (bounded argument))))
                                   ((equal what "section")
-                                   (setf page (put page :section (bounded argument))))))
-                           (:key (cond ((not (equal field "query")))
+                                   (setf page (put page :section (bounded argument))))
+                                  ((equal what "own")
+                                   (setf page (put page :own (bounded argument))))
+                                  ((equal what "own-section")
+                                   (setf page (put page :own-section (bounded argument))))
+                                  ((uiop:string-prefix-p "asks-" what)
+                                   (type-amount (subseq what 5) (bounded argument)))))
+                           (:key (cond ((and (equal field "own") (equal what "Enter")) (add-own))
+                                       ((not (equal field "query")))
                                        ((equal what "Enter") (add-new))
                                        (t (clear))))
                            (:click
@@ -361,6 +459,7 @@ KIND, an item, if given."
                                  (focus (funcall element "gm-search")))
                                 ((equal what "back") (clear))
                                 ((equal what "new") (add-new))
+                                ((equal what "own") (add-own))
                                 ((and (equal what "less") amount)
                                  (change #'run:ask argument (run:step-amount amount -1)))
                                 ((and (equal what "more") amount)
@@ -369,7 +468,8 @@ KIND, an item, if given."
                                  (change #'run:ask argument nil))
                                 ((equal what "sign")
                                  (live:change-run #'run:add-person who)
-                                 (change #'run:sign (get-universal-time)))
+                                 (change #'run:sign (get-universal-time))
+                                 (setf (url (location body)) "/grocery"))
                                 ((equal what "unsign") (change #'run:unsign))
                                 ((equal what "leaving") (setf page (put page :leaving t)))
                                 ((equal what "stay") (setf page (put page :leaving nil)))
@@ -379,15 +479,24 @@ KIND, an item, if given."
 
 ;;; The final check
 
-(defun reason-text (line)
-  "Why PLAN-LINE's LINE says to buy what it does."
+(defun reason-text (line &key (tolerance t))
+  "Why PLAN-LINE's LINE says to buy what it does; without the safety factor, its
+tolerance, unless TOLERANCE."
   (format nil "asked ~A~@[ (~A)~]~@[ · ~A in the kitchen~]~@[ · uses × ~A of what it asks~]~@[ · +~D %~]"
           (amount-text (getf line :asked))
           (and (getf line :who) (who-text (getf line :who)))
           (and (getf line :stock) (amount-text (getf line :stock)))
           (and (/= (getf line :percent) 100)
                (format nil "~,2F" (/ (getf line :percent) 100)))
-          (and (plusp (getf line :tolerance)) (getf line :tolerance))))
+          (and tolerance (plusp (getf line :tolerance)) (getf line :tolerance))))
+
+(defun reason-html (line open-p)
+  "REASON-TEXT, the safety factor a button to change it while OPEN-P."
+  (if open-p
+      (format nil "~A · <button class='gr-plain gr-safety' data-do='safety' data-arg='~A' aria-label='Change the safety factor'>+~D %</button>"
+              (escape-html (reason-text line :tolerance nil)) (getf line :item)
+              (getf line :tolerance))
+      (escape-html (reason-text line))))
 
 (defun check-parts (page)
   (let* ((run (live:current-run)) (open-p (eq (getf run :phase) :open))
@@ -411,7 +520,7 @@ KIND, an item, if given."
                                    collect (format nil "<div class='gr-item~:[~; gr-counted~]'><span class='gr-what'><b>~A</b><small>~A</small></span><button class='gr-number' data-do='open' data-arg='~A'>~A~@[<small>was ~A</small>~]</button></div>"
                                                    (or (getf line :stock) (getf line :revised))
                                                    (escape-html (getf line :name))
-                                                   (escape-html (reason-text line))
+                                                   (reason-html line open-p)
                                                    (getf line :item)
                                                    (escape-html (amount-of (getf line :buy)
                                                                            (getf line :unit)))
@@ -427,47 +536,61 @@ KIND, an item, if given."
      (list "gc-more" :class (if open-p "" "gr-none"))
      (list "gc-sheet" :class (if (and open-p line) "gr-sheet gr-up" "gr-sheet"))
      (list "gc-title" :html (escape-html (or (getf line :name) "")))
+     (list "gc-wrong" :html (if line (escape-html (or (getf page :say) "")) ""))
      (list "gc-reason" :html (if line (escape-html (reason-text line)) "")))))
 
 (defparameter *check-shell*
   (format nil "<div class='gr-page'>~A<h1>Final check</h1><p id='gc-state'></p>
-<p class='gr-quiet'>Tap a number to say how much is in the kitchen, or to revise what to buy.</p>
+<p class='gr-quiet'>Tap a number to say how much is in the kitchen, or to revise what to buy; tap a percentage to change the safety factor, how much more than the need to get.</p>
 <p id='gc-say' class='gr-notice'></p><div id='gc-list'></div>
 <div id='gc-more'><h2>Nobody asked, but we need</h2><div class='gr-line'><input type='text' id='gc-extra' data-name='extra' maxlength='60' autocomplete='off' placeholder='Toilet paper'><button data-do='extra'>Add</button></div></div>
 <div id='gc-start' class='gr-sign'></div>
 <div id='gc-sheet' class='gr-sheet'><div class='gr-sheet-head'><h2 id='gc-title'></h2><button data-do='close' aria-label='Close'>✕</button></div>
 <p id='gc-reason' class='gr-quiet'></p>
 <div class='gr-line'><label>In the kitchen <input type='text' id='gc-stock' data-name='stock' inputmode='decimal' size='5' autocomplete='off' placeholder='?'></label>
-<label>Buy <input type='text' id='gc-buy' data-name='buy' inputmode='decimal' size='5' autocomplete='off'></label></div>
+<label>Buy <input type='text' id='gc-buy' data-name='buy' inputmode='decimal' size='5' autocomplete='off'></label>
+<label>Safety factor, % <input type='text' id='gc-safety' data-name='safety' inputmode='numeric' size='5' autocomplete='off'></label></div>
+<p id='gc-wrong' class='gr-notice'></p>
 <div class='gr-buttons'><button class='gr-main' data-do='next'>Save, next item</button><button data-do='save'>Save</button></div>
-<p class='gr-quiet'>Leave Buy empty for the amount worked out.</p></div></div>" (head-html "Final check")))
+<p class='gr-quiet'>Leave Buy empty for the amount worked out. The safety factor stays with the item, on later lists too.</p></div></div>" (head-html "Final check")))
 
 (defun on-check (body)
-  (let ((page (list :open nil :stock "" :buy "" :extra "" :say nil)) (element nil))
+  (let ((page (list :open nil :stock "" :buy "" :safety "" :extra "" :say nil)) (element nil))
     (labels ((say (text) (setf page (put page :say text)))
-             (open-item (id)
-               (let ((run (live:current-run)))
+             (open-item (id &optional (field "gc-stock"))
+               (let ((run (live:current-run))
+                     (safety (cat (getf (live:find-item id) :tolerance))))
                  (flet ((text (amount) (if amount (amount-text amount) "")))
                    (let ((stock (text (run:stock-of run id)))
                          (buy (text (run:revised-of run id))))
-                     (setf page (put (put (put page :open id) :stock stock) :buy buy)
+                     (setf page (put (put (put (put page :open id) :stock stock) :buy buy)
+                                     :safety safety)
+                           (value (funcall element "gc-safety")) safety
                            (value (funcall element "gc-stock")) stock
                            (value (funcall element "gc-buy")) buy)
                      ;; Once the sheet is drawn: what is hidden takes no focus.
-                     (post body (lambda () (focus (funcall element "gc-stock"))))))))
+                     (post body (lambda () (focus (funcall element field))))))))
              (save ()
                ;; True when what was typed is an amount or nothing.
                (let* ((id (getf page :open))
                       (stock (string-trim " " (getf page :stock)))
                       (buy (string-trim " " (getf page :buy)))
                       (stock-amount (run:parse-amount stock))
-                      (buy-amount (run:parse-amount buy)))
+                      (buy-amount (run:parse-amount buy))
+                      (typed (clog-local:trim (getf page :safety)))
+                      (safety (if (string= typed "")
+                                  (getf (live:find-item id) :tolerance)
+                                  (clog-local:whole-number typed))))
                  (cond ((null id) nil)
                        ((or (and (string/= stock "") (null stock-amount))
                             (and (string/= buy "") (null buy-amount)))
                         (say "An amount is a number such as 2, 1.5 or 1/2.")
                         nil)
-                       (t (live:change-run #'run:set-stock id stock-amount)
+                       ((not (and safety (<= safety 100)))
+                        (say "The safety factor is a percentage up to 100.")
+                        nil)
+                       (t (live:change-item id :tolerance safety)
+                          (live:change-run #'run:set-stock id stock-amount)
                           (live:change-run #'run:revise id buy-amount)
                           t))))
              (next ()
@@ -500,6 +623,7 @@ KIND, an item, if given."
                  (say nil)
                  (ecase kind
                    (:input (let ((key (cdr (assoc what '(("stock" . :stock) ("buy" . :buy)
+                                                         ("safety" . :safety)
                                                          ("extra" . :extra))
                                                   :test #'equal))))
                              (when key (setf page (put page key (bounded argument))))))
@@ -511,6 +635,10 @@ KIND, an item, if given."
                                 (eq (getf (live:current-run) :phase) :open)
                                 (live:find-item argument))
                            (open-item argument))
+                          ((and (equal what "safety") argument
+                                (eq (getf (live:current-run) :phase) :open)
+                                (live:find-item argument))
+                           (open-item argument "gc-safety"))
                           ((equal what "close") (setf page (put page :open nil)))
                           ((equal what "save") (when (save) (setf page (put page :open nil))))
                           ((equal what "next") (next))

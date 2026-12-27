@@ -5,10 +5,12 @@
   (:use #:common-lisp)
   (:import-from #:cl-ppcre)
   (:import-from #:clog-local
-                #:define-local-function #:put #:cat #:field #:value-text)
+                #:define-local-function #:put #:cat #:field #:fields #:trim #:value-text
+                #:whole-number)
   (:local-nicknames (#:catalogue #:bhw/grocery/catalogue))
   (:export #:*most* #:amount-text #:amount-of #:parse-amount #:step-amount #:read-initials
            #:new-run #:next-run
+           #:date-time #:time-date #:set-trip
            #:people #:person-p #:signed-p #:add-person #:remove-person #:sign #:unsign
            #:ask #:asks-of #:askers #:asked #:asked-items
            #:set-stock #:stock-of #:revise #:revised-of
@@ -27,6 +29,8 @@ A list is a plist, called a run, as LIST is taken:
   :NUMBER   1 for the first
   :PHASE    :OPEN while the household asks, :SHOPPING, then :CLOSED for good
   :OPENED :STARTED :CLOSED  universal times, or NIL
+  :TRIP     the day of the shopping, \"2027-01-09\", or NIL (or not there, in a
+            list older than this) while none is set
   :PEOPLE   a list of (initials signed), SIGNED the universal time at which
             they put their initials to what they ask for, or NIL
   :ASKS     a list of (item initials amount)
@@ -78,27 +82,48 @@ of each is taken (MERGE-SHOPPING): so the phones may come back in any order."))
       (if (< amount 4) 4 (min (+ amount 4) 3996))
       (if (> amount 4) (max 4 (- amount 4)) 2)))
 
-(defun parse-amount (text)
+(define-local-function amount-within (above below)
+  "The amount nearest to ABOVE/BELOW, or NIL for more than *MOST*."
+  (let ((amount (floor (+ (* 8 above) below) (* 2 below))))
+    (if (<= amount 3996) amount nil)))
+
+(define-local-function short-number (text most)
+  "The integer that TEXT writes in up to MOST digits, or NIL."
+  (if (<= (length text) most) (whole-number text) nil))
+
+(define-local-function decimal-amount (whole decimals)
+  "The amount of WHOLE.DECIMALS, strings either of which may be empty."
+  (let ((above (if (equal whole "") 0 (short-number whole 3)))
+        (below (short-number decimals 4))
+        (scale (nth (length decimals) '(1 10 100 1000 10000))))
+    (if (and above below) (amount-within (+ (* above scale) below) scale) nil)))
+
+(define-local-function fraction-amount (whole fraction)
+  "The amount of WHOLE, a string, and FRACTION, a list of two."
+  (let ((whole (short-number whole 3)) (above (short-number (first fraction) 2))
+        (below (short-number (second fraction) 2)))
+    (if (and whole above below (plusp below))
+        (amount-within (+ (* whole below) above) below)
+        nil)))
+
+(define-local-function parse-amount (text)
   "The amount TEXT writes: \"2\", \"1.5\", \"1 1/2\", \"1½\" or \".25\", to the
 nearest quarter.  NIL when it writes none, or more than *MOST*."
-  (let ((text (string-trim " " text)))
-    (labels ((whole (digits) (if (plusp (length digits)) (parse-integer digits) 0))
-             (within (value)
-               (let ((amount (floor (+ (* 4 value) 1/2))))
-                 (and (<= 0 amount *most*) amount))))
-      (or (cl-ppcre:register-groups-bind (whole decimals)
-              ("^(\\d{0,3})(?:[.,](\\d{1,4}))?$" text)
-            (and (string/= text "")
-                 (within (+ (whole whole)
-                            (if decimals
-                                (/ (parse-integer decimals) (expt 10 (length decimals)))
-                                0)))))
-          (cl-ppcre:register-groups-bind (whole above below)
-              ("^(?:(\\d{1,3})\\s+)?(\\d{1,2})/(\\d{1,2})$" text)
-            (and (plusp (parse-integer below))
-                 (within (+ (whole whole) (/ (parse-integer above) (parse-integer below))))))
-          (cl-ppcre:register-groups-bind (whole part) ("^(\\d{0,3})\\s*([¼½¾])$" text)
-            (within (+ (whole whole) (/ (1+ (position (char part 0) "¼½¾")) 4))))))))
+  (let* ((text (trim text)) (decimal (fields text ".,"))
+         (words (remove-if (lambda (word) (equal word "")) (fields text " ")))
+         (fraction (fields (or (car (reverse words)) "") "/"))
+         (last (if (equal text "") "" (subseq text (1- (length text)))))
+         (quarters (position-if (lambda (part) (equal part last)) '("¼" "½" "¾"))))
+    (cond ((short-number text 3) (* 4 (whole-number text)))
+          (quarters
+           (let ((whole (trim (subseq text 0 (1- (length text))))))
+             (cond ((equal whole "") (1+ quarters))
+                   ((short-number whole 3) (+ (* 4 (whole-number whole)) quarters 1))
+                   (t nil))))
+          ((= (length decimal) 2) (decimal-amount (first decimal) (second decimal)))
+          ((and (= (length fraction) 2) (<= (length words) 2))
+           (fraction-amount (if (= (length words) 2) (first words) "0") fraction))
+          (t nil))))
 
 (defun read-initials (text)
   "TEXT as initials: two to five letters, in capitals; or NIL."
@@ -106,19 +131,60 @@ nearest quarter.  NIL when it writes none, or more than *MOST*."
        (let ((initials (string-upcase (string-trim " " text))))
          (and (cl-ppcre:scan "\\A[A-Z]{2,5}\\z" initials) initials))))
 
+;;; The day of the trip
+
+(defparameter *day* (* 24 60 60))
+
+(defparameter *between-trips* 14 "How many days there are from a trip to the next.")
+
+(defun time-date (time &optional zone)
+  "The day of the universal time TIME, as \"2027-01-09\", in ZONE or else where
+this runs."
+  (multiple-value-bind (second minute hour day month year)
+      (if zone (decode-universal-time time zone) (decode-universal-time time))
+    (declare (ignore second minute hour))
+    (format nil "~4,'0D-~2,'0D-~2,'0D" year month day)))
+
+(defun date-time (date)
+  "The universal time at which DATE, \"2027-01-09\", starts in UTC; NIL when it
+is no day of this century."
+  (and (stringp date)
+       (cl-ppcre:register-groups-bind ((#'parse-integer year month day))
+           ("\\A(20[0-9]{2})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])\\z" date)
+         (let ((time (+ (encode-universal-time 0 0 0 1 month year 0) (* (1- day) *day*))))
+           ;; The 31st of February is a day of March.
+           (and (string= date (time-date time 0)) time)))))
+
+(defun trip-after (date today)
+  "The day of the trip after the one of DATE, when that is done, on the day
+TODAY: two weeks later, or as many times two as it takes to come after TODAY.
+NIL when DATE is."
+  (let ((time (date-time date)) (today (date-time today)))
+    (and time
+         (loop do (incf time (* *between-trips* *day*))
+               while (and today (<= time today))
+               finally (return (time-date time 0))))))
+
+(defun set-trip (run date)
+  "RUN with its trip on the day DATE; NIL for none set."
+  (if (and (not (eq (getf run :phase) :closed)) (or (null date) (date-time date)))
+      (put run :trip date)
+      run))
+
 ;;; A new list, and the people
 
 (defun new-run (number now)
-  (list :number number :phase :open :opened now :started nil :closed nil
+  (list :number number :phase :open :opened now :started nil :closed nil :trip nil
         :people '() :asks '() :stock '() :revised '() :lines '()
         :shoppers '() :rows '()))
 
 (defun next-run (run now)
   "The list after RUN: with the same people asking for the same, none of whom
-has put their initials to it."
+has put their initials to it, and the trip after RUN's."
   (let ((next (new-run (1+ (getf run :number)) now)))
-    (put (put next :people (loop for (who) in (people run) collect (list who nil)))
-         :asks (getf run :asks))))
+    (put (put (put next :people (loop for (who) in (people run) collect (list who nil)))
+              :asks (getf run :asks))
+         :trip (trip-after (getf run :trip) (time-date now)))))
 
 (defun people (run) (getf run :people))
 

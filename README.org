@@ -93,17 +93,21 @@ ready.
 
 A list is open, then shopped, then closed. Closing one opens the next, which has
 everybody's items on it again; they count once the person has put their initials
-to them.
+to them. The day of the next trip stands on both pages below, where a tap on it
+opens a date picker; closing a list moves it two weeks on (or as many times two as
+it takes to come after the day of the closing).
 
 - =/grocery= shows the list and who has not initialled it; =/grocery/for/BW= is
-  what BW asks for, an address to bookmark.
+  what BW asks for, an address to bookmark. An amount is typed or stepped. What
+  is in no section is written in under "Other", with the section it belongs to.
 - =/grocery/check= is the final check. For each item it says what to buy: what is
   asked, times how much the household uses of what it asks, less what is in the
   kitchen, rounded up to whole packs, or to the nearest pack of that and the
   item's tolerance if this is more. What was used is known where the stock was
   counted at two checks running: the first count, and what was bought, less the
   second. It is taken over three lists and kept between a half and twice what is
-  asked. A tap on a number revises it.
+  asked. A tap on a number revises it, and one on the percentage changes the
+  item's tolerance, there called its safety factor, for this list and later ones.
 - =/grocery/shop= is the shopping. Each shopper sees how far the other is, and
   what is left can be shared out again at any time. An item that is not there
   moves to the other shop's list, and after two trips it starts there. Where a
@@ -113,8 +117,9 @@ to them.
   =/grocery/past= the closed lists, which cannot be changed.
 
 The shopping page goes on without a connection, as the presenter does: open it
-once before going, until it says "✓ works without signal". Of two changes to an
-item the later counts, whichever phone comes back first. What a phone brings back
+once before going, with a connection. Its bar says when the phone last had the
+list as the server has it ("Last synced just now"), or "No signal, not syncing".
+Of two changes to an item the later counts, whichever phone comes back first. What a phone brings back
 within a day of the list's closing is still taken in.
 
 There are no accounts: whoever has the address can change the open list. The

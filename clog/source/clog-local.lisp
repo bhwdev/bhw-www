@@ -519,14 +519,15 @@ already."
 
 (defstruct local-page
   "A route's page for when there is no connection: see SERVE-LOCALLY."
-  path title key start update view (shell "") data styles follow)
+  path title key start update view status (shell "") data styles follow)
 
 (defun local-page-script (pages worker scope)
   "What follows local.js: the functions of PAGES, and the call that gives
 them to it, with the path of the service WORKER and the SCOPE it serves."
   (let ((names (remove nil (loop for page in pages
                                  append (list (local-page-key page) (local-page-start page)
-                                              (local-page-update page) (local-page-view page))))))
+                                              (local-page-update page) (local-page-view page)
+                                              (local-page-status page))))))
     (with-output-to-string (out)
       (write-string "(function(){'use strict';const L=clog_local.L;" out)
       (terpri out)
@@ -534,14 +535,15 @@ them to it, with the path of the service WORKER and the SCOPE it serves."
       (format out "clog_local.pages(~A,~A,[" (value-text worker) (value-text scope))
       (dolist (page pages)
         (format out "~%{path:~A,title:~A,shell:~A,data:~A,styles:~A,follow:~A,~
-key:~:[null~;~:*~A~],start:~A,update:~A,view:~A},"
+key:~:[null~;~:*~A~],start:~A,update:~A,view:~A,status:~:[null~;~:*~A~]},"
                 (value-text (local-page-path page)) (value-text (local-page-title page))
                 (value-text (local-page-shell page)) (value-text (local-page-data page))
                 (value-text (local-page-styles page)) (value-text (local-page-follow page))
                 (and (local-page-key page) (script-name (local-page-key page)))
                 (script-name (local-page-start page))
                 (script-name (local-page-update page))
-                (script-name (local-page-view page))))
+                (script-name (local-page-view page))
+                (and (local-page-status page) (script-name (local-page-status page)))))
       (format out "]);~%})();~%"))))
 
 (defun worker-script (source version scope pages files)

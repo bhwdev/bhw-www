@@ -161,6 +161,7 @@ clog_local = (function () {
     var pending = [];        // [number, time, event] of each unanswered
     var events = 0;          // how many events there have been
     var pings = [];          // for each ping out, the events before it
+    var synced = null;       // when the state here was last the server's
     var worker = null, scope = null;
 
     // The state.
@@ -265,6 +266,30 @@ clog_local = (function () {
         if (x) { x.scrollIntoView({block: 'nearest'}); }
     }
 
+    // What the page says of its connection, whoever draws the rest of it.
+
+    var SYNCED = 'clog-synced:';
+
+    function agree() {
+        if (!page || !page.status || active || !settled) { return; }
+        synced = Date.now();
+        if (key !== null) {
+            try { localStorage.setItem(SYNCED + key, String(synced)); } catch (e) {}
+        }
+    }
+
+    function draw_status() {
+        if (!page.status) { return; }
+        var text;
+        try {
+            text = page.status(active ? null : true, synced === null ? null
+                               : Math.max(0, Math.floor((Date.now() - synced) / 1000))) || '';
+        } catch (e) { console.error(e); return; }
+        document.querySelectorAll('[data-clog-status]').forEach(function (el) {
+            if (el.textContent !== text) { el.textContent = text; }
+        });
+    }
+
     function draw() {
         if (!active) { return; }
         var el = root(), changed = false;
@@ -278,6 +303,8 @@ clog_local = (function () {
                 changed = true;
                 if (part[1] == ':html') {
                     target.innerHTML = text;
+                } else if (part[1] == ':value') {
+                    if (target.value !== text) { target.value = text; }
                 } else {
                     target.setAttribute(part[1].slice(1), text);
                 }
@@ -425,11 +452,12 @@ clog_local = (function () {
     }
 
     function ack(rev, shared) {
-        if (rev === null) { leave(); return; }     // the page has no state
+        if (rev === null) { leave(); agree(); return; }     // the page has no state
         load();
         if (record && record.rev !== rev) { push(); return; }
         save({base: shared, mine: shared, rev: rev, dirty: false});
         leave();
+        agree();
     }
 
     // What boot.js tells.
@@ -449,6 +477,9 @@ clog_local = (function () {
     function begin() {
         if (!page) { return; }
         key = page.key ? page.key(location.pathname) : null;
+        if (key !== null) {
+            try { synced = Number(localStorage.getItem(SYNCED + key)) || null; } catch (e) {}
+        }
         var style = document.createElement('style');
         style.textContent = 'html.clog-local body>:not(#clog-local){display:none!important}'
             + 'html:not(.clog-local) #clog-local{display:none!important}';
@@ -477,6 +508,7 @@ clog_local = (function () {
             if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(); }
         }
         setInterval(function () {
+            draw_status();
             if (active) {
                 draw();              // the time goes on
             } else if (pending.length && Date.now() - pending[0][1] > PATIENCE) {
@@ -526,6 +558,7 @@ clog_local = (function () {
         answered: function () {
             var n = pings.shift();
             pending = pending.filter(function (p) { return p[0] > n; });
+            agree();
         }
     };
 })();

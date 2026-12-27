@@ -231,7 +231,13 @@ page has the PATH of its route, and of
           the page's (a key that was is not the browser's), and the id of an
           element to focus and an address to go to, or NIL;
   VIEW    of SHARED, PAGE, the data and the environment: a list of (ID KIND
-          TEXT), what the element ID holds: KIND is :HTML, or an attribute;
+          TEXT), what the element ID holds: KIND is :HTML, :VALUE (of a form
+          element, which keeps the cursor when it has that value already), or
+          an attribute;
+  STATUS  of whether the page has the server, and how many seconds ago it last
+          had the state from it (NIL for never): the text of each element with
+          a data-clog-status attribute, in the server's page as in the local
+          one, which the browser writes whoever draws the rest; or NIL;
   SHELL   the page's HTML, with those elements;
   DATA    the path of the data, a value (CLOG-LOCAL:WRITE-VALUE), a plist
           with a string for :VERSION; or NIL, and then opening the page does

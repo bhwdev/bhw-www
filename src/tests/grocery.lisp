@@ -79,6 +79,44 @@ back, and the shopping page, which the browser runs as the server does."))
         (expect (< buy (+ pack (* (max 0 (- (* asked correction) stock))
                                   (/ (+ 100 tolerance) 100)))))))))
 
+(deftest the-phone-reads-amounts-alike (:suite grocery)
+  (let ((texts '("2" "1.5" "1,5" ".25" "." "1." "1/2" "1 1/2" "1  1/2" "1½" "2 ¾" "¼" "0" " 3 "
+                 "0.33" "0.125" "999" "999.9" "1000" "" "two" "-1" "1/0" "2 2" "1/2/3" "1/2½"
+                 "1.2.3" "99/1" "1.23456" "½½" "12 ")))
+    (loop for text in texts
+          for line in (run-script '(run:parse-amount)
+                                  (format nil "~{print(JSON.stringify(f_parse_amount(~A)));~%~}"
+                                          (mapcar #'value-text texts)))
+          do (expect-equal (run:parse-amount text) (read-value line) :description text))))
+
+;;; The day of the trip
+
+(deftest the-day-of-the-next-trip (:suite grocery)
+  (loop for date in '("2027-01-09" "2028-02-29" "2026-12-31")
+        do (expect-equal date (run:time-date (run:date-time date) 0)))
+  (dolist (date '("2027-02-29" "2027-04-31" "2027-13-01" "2027-00-10" "2027-1-9" "0002-01-09"
+                  "" "2027-01-09 " nil 3))
+    (expect-equal nil (run:date-time date) :description (prin1-to-string date)))
+  (flet ((next (date today) (run::trip-after date today)))
+    (expect-equal "2027-01-23" (next "2027-01-09" "2027-01-09"))
+    (expect (equal "2027-01-23" (next "2027-01-09" "2027-01-08")) "shopped the day before")
+    (expect (equal "2027-01-09" (next "2026-12-26" "2026-12-27")) "over the year's end")
+    (expect (equal "2027-02-06" (next "2027-01-09" "2027-01-23")) "never a day gone by")
+    (expect (equal nil (next nil "2027-01-09")) "none set"))
+  (let ((run (sample-run)))
+    (setf run (run:set-trip run "2027-01-09"))
+    (expect-equal "2027-01-09" (getf run :trip))
+    (expect-equal run (run:set-trip run "soon"))
+    (expect-equal nil (getf (run:set-trip run nil) :trip))
+    (expect-equal "2027-01-23"
+                  (getf (run:next-run run (+ (run:date-time "2027-01-09") (* 12 60 60))) :trip))
+    ;; a list stored before there was a day
+    (remf run :trip)
+    (expect-equal nil (getf (run:next-run run 5000) :trip))
+    (expect-equal "2027-01-09" (getf (run:set-trip run "2027-01-09") :trip))
+    (let ((closed (put run :phase :closed)))
+      (expect-equal closed (run:set-trip closed "2027-01-09")))))
+
 ;;; A list
 
 (defun milk () (catalogue:make-item "Milk, 2%" "dairy" :unit "gal"))
@@ -399,7 +437,13 @@ got."
         (expect (search "data-do='less' data-arg='honey'" (part "gm-asks" member)))
         (expect (search "data-do='more' data-arg='honey'" (part "gm-asks" member)))
         (expect (search "data-do='drop' data-arg='honey'" (part "gm-asks" member)))
-        (expect (search "<span>1½</span>" (part "gm-asks" member)))
+        (expect (search "id='gm-asks-honey' data-name='asks-honey'" (part "gm-asks" member)))
+        (expect-equal "1½" (part "gm-asks-honey" member))
+        ;; what is being typed stays as it is typed
+        (flet ((typing (text) (pages:member-parts "DM" (put page :typing (list "honey" text)))))
+          (expect-equal "1.50" (part "gm-asks-honey" (typing "1.50")))
+          (expect-equal "" (part "gm-say" (typing "1.")))
+          (expect (search "An amount is" (part "gm-say" (typing "two")))))
         (expect (search "Initial: DM" (part "gm-sign" member)))
         (expect (search "Remove" (part "gm-leave" (pages:member-parts "DM" (put page :leaving t)))))
         (expect (search "data-do='kind' data-arg='ice-cream-kind'" (part "gm-frozen" member))))
@@ -409,13 +453,21 @@ got."
       (live:start-shopping)
       (let ((member (pages:member-parts "DM" page)))
         (expect (not (search "data-do" (part "gm-asks" member))) "no change while it is shopped")
+        (expect-equal nil (part "gm-asks-honey" member))
         (expect-equal "" (part "gm-sign" member))))
     (live:back-to-open)
     (live:change-run #'run:set-stock "milk-2" 4)
     (let ((check (pages:check-parts '(:open "milk-2" :stock "" :buy "" :extra "" :say nil))))
       (expect (search "asked 2 (BW 2) · 1 in the kitchen · +10 %" (part "gc-reason" check)))
       (expect-equal "gr-sheet gr-up" (part "gc-sheet" check))
-      (expect (search "1 × gal" (part "gc-list" check))))
+      (expect (search "1 × gal" (part "gc-list" check)))
+      (expect (search "data-do='safety' data-arg='milk-2'" (part "gc-list" check))))
+    ;; the day of the trip, as both pages have it
+    (expect-equal "choose a day" (part "gf-trip-day" (pages:front-parts '())))
+    (live:change-run #'run:set-trip "2027-01-09")
+    (expect-equal "Sat 9 Jan 2027" (part "gf-trip-day" (pages:front-parts '())))
+    (expect-equal "2027-01-09" (part "gm-trip" (pages:member-parts "DM" '(:query ""))))
+    (expect-equal "0002-01-09" (part "gf-trip" (pages:front-parts '(:trip "0002-01-09"))))
     (let ((items (pages:items-parts '(:open "milk-2"))))
       (expect (search "gal · Sam&#39;s Club · +10 %" (part "gi-list" items))))
     ;; on paper
@@ -432,7 +484,8 @@ got."
 (defparameter *events*
   '((:click "tick" "milk-2") (:click "tick" "honey") (:click "undo" nil) (:click "all" nil)
     (:click "done" nil) (:click "open" "milk-2") (:click "open" "nothing") (:click "less" nil)
-    (:click "more" nil) (:click "got" nil) (:click "move" "meijer") (:click "move" "none")
+    (:click "more" nil) (:click "got" nil) (:input "amount" "1 1/2") (:input "amount" "x")
+    (:input "amount" "0") (:key "Enter" nil "amount") (:click "move" "meijer") (:click "move" "none")
     (:click "move" "elsewhere") (:click "hand" "DM") (:click "hand" "XX")
     (:input "aisle" "12") (:input "aisle" "Dairy <wall>") (:click "aisle" nil)
     (:key "Enter" nil "aisle") (:key "Escape" nil "aisle") (:click "close" nil)
@@ -474,6 +527,47 @@ s=r[0];p=r[1];print(JSON.stringify([s,p,f_shop_view(s,p,d,e)]));}~%~}"
                   (value-text data)
                   (loop for event in events for n from 0
                         collect (value-text (environment n)) collect (value-text event)))))))))
+
+(deftest what-the-page-says-of-its-connection (:suite grocery)
+  (let ((cases '((t nil "") (t 5 "Last synced just now") (t 60 "Last synced 1 minute ago")
+                 (t 150 "Last synced 2 minutes ago") (nil nil "No signal, not syncing")
+                 (nil 720 "No signal, not syncing · last synced 12 minutes ago")
+                 (nil 7200 "No signal, not syncing · last synced 2 hours ago")
+                 (nil 200000 "No signal, not syncing · last synced 2 days ago"))))
+    (loop for (online-p seconds text) in cases
+          for line in (run-script '(local:shop-status)
+                                  (format nil "~{print(JSON.stringify(f_shop_status(~A,~A)));~%~}"
+                                          (loop for (online-p seconds) in cases
+                                                collect (value-text online-p)
+                                                collect (value-text seconds))))
+          do (expect-equal text (local:shop-status online-p seconds))
+             (expect-equal text (read-value line)))))
+
+(deftest an-amount-is-typed-while-shopping (:suite grocery)
+  (with-lists ()
+    (ask-all "BW" '("milk-2" 8))
+    (live:start-shopping)
+    (let ((state (run:shopping (live:current-run))) (page (local:shopping-page)))
+      (expect (getf page :all) "everyone's, to begin with")
+      (flet ((do-events (&rest events)
+               (dolist (event events)
+                 (destructuring-bind (after after-page &rest more)
+                     (local:shop-update event state page (local:shop-data)
+                                        '(:path "/grocery/shop/BW" :now 9 :offset 0))
+                   (declare (ignore more))
+                   (setf state after page after-page))))
+             (got () (getf (run:row-of state "milk-2") :got)))
+        (do-events '(:click "open" "milk-2"))
+        (expect-equal "2" (getf page :amount))
+        (do-events '(:input "amount" "none") '(:click "got" nil))
+        (expect-equal nil (got))
+        (expect (search "An amount is" (getf page :say)))
+        (expect (getf page :open) "the sheet stays")
+        (do-events '(:input "amount" "12") '(:click "more" nil))
+        (expect-equal "13" (getf page :amount))
+        (do-events '(:input "amount" "6.5") '(:key "Enter" nil "amount"))
+        (expect-equal 26 (got))
+        (expect-equal nil (getf page :open))))))
 
 (deftest the-shopping-page (:suite grocery)
   (with-lists ()
