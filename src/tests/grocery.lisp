@@ -221,6 +221,23 @@ got."
                              (run:add-late closed (milk) 4 "BW")))
           (expect-equal closed after))))))
 
+(deftest a-list-goes-through-its-stages (:suite grocery)
+  (let* ((run (sample-run)) (all (run:sign run "BW" 1200))
+         (lines (run:plan-lines all (constantly (milk)) '()))
+         (final (run:start-shopping all lines 2000))
+         (state (run:shopping final)))
+    (expect-equal :asking (run:stage (run:new-run 1 0)))
+    (expect-equal '("BW") (run:waiting run))
+    (expect-equal :asking (run:stage run))
+    (expect-equal :checking (run:stage all))
+    (expect-equal :final (run:stage final))
+    (expect-equal :checking (run:stage (run:back-to-open final)))
+    (expect-equal :shopping (run:stage (run:with-shopping final (run:add-shopper state "BW"))))
+    ;; whoever got something and left was shopping all the same
+    (expect-equal :shopping
+                  (run:stage (run:with-shopping final (run:tick state "milk-2" 4 "BW" 2100))))
+    (expect-equal :asking (run:stage (run:next-run (run:close-run final 3000) 3000)))))
+
 ;;; Sharing the shopping
 
 (defun shopping-of (items &optional (shoppers '("BW" "DM")))
@@ -478,6 +495,30 @@ got."
                       (length (cl-ppcre:all-matches "</ul>" list))))
       (expect (search "gr-long" (pages:blank-html)))))
   (expect-equal "Sun 27 Dec 2026" (pages:day-text (encode-universal-time 0 0 3 28 12 2026 0) 300)))
+
+(deftest the-pages-say-how-far-the-list-is (:suite grocery)
+  (with-lists ()
+    (flet ((says (text now)
+             ;; the three pages alike
+             (loop for html in (list (part "gf-stage" (pages:front-parts '()))
+                                     (part "gm-stage" (pages:member-parts "DM" '(:query "")))
+                                     (part "gc-stage" (pages:check-parts '())))
+                   do (expect (search text html) html)
+                      (expect (search (format nil "aria-current='step'>~A<" now) html) html))))
+      (ask-all "BW" '("milk-2" 8))
+      (live:change-run #'run:ask "DM" "honey" 6)
+      (says "Gathering individual lists for trip 1." "Gathering")
+      (live:change-run #'run:set-trip "2027-01-09")
+      (says "Gathering individual lists for trip 1 on Sat 9 Jan 2027." "Gathering")
+      (live:change-run #'run:sign "DM" 10)
+      (says "is in. The final check is next." "Final check")
+      (live:start-shopping)
+      (says "has finalized the combined list for trip 1 on Sat 9 Jan 2027." "Finalized")
+      (live:change-shopping (lambda (state) (run:add-shopper state "BW")))
+      (live:change-shopping (lambda (state) (run:tick state "honey" 4 "BW" 20)))
+      (says "is ongoing, by BW: 1 of 2 got." "Shopping")
+      (live:close-run)
+      (says "Gathering individual lists for trip 2 on " "Gathering"))))
 
 ;;; The shopping page, on both sides
 

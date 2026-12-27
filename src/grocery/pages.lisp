@@ -177,25 +177,56 @@ is typed, is kept in PAGE's :TRIP."
            (put page :trip nil))
           (t (put page :trip (bounded text))))))
 
+;;; How far the list is, on three pages
+
+(defparameter *stages*
+  '((:asking "Gathering") (:checking "Final check") (:final "Finalized")
+    (:shopping "Shopping"))
+  "What BHW/GROCERY/RUN:STAGE gives, in order, and what the pages call it.")
+
+(defun stage-text (run)
+  "What is going on with RUN, in a sentence."
+  (let ((trip (format nil "trip ~D~@[ on ~A~]" (getf run :number)
+                      (and (getf run :trip) (day-text (run:date-time (getf run :trip)) 0))))
+        (rows (getf run :rows)))
+    (ecase (run:stage run)
+      (:asking (format nil "Gathering individual lists for ~A." trip))
+      (:checking (format nil "Every individual list for ~A is in. The final check is next." trip))
+      (:final (format nil "The grocery coordinator has finalized the combined list for ~A." trip))
+      (:shopping (format nil "Grocery shopping for ~A is ongoing~@[, by ~{~A~^ and ~}~]: ~D of ~D got."
+                         trip (getf run :shoppers)
+                         (count-if (lambda (row) (getf row :got)) rows) (length rows))))))
+
+(defun stage-html (run)
+  "The stages of a list, those behind RUN ticked and the one it is at marked."
+  (let ((at (position (run:stage run) *stages* :key #'first)))
+    (format nil "<ol class='gr-stages'>~A</ol><p>~A</p>"
+            (join-html
+             (loop for (nil name) in *stages* for n from 0
+                   collect (cond ((< n at) (format nil "<li class='gr-past'>✓ ~A</li>" name))
+                                 ((= n at) (format nil "<li class='gr-now' aria-current='step'>~A</li>" name))
+                                 (t (format nil "<li>~A</li>" name)))))
+            (escape-html (stage-text run)))))
+
+(defun stage-parts (prefix)
+  (list (list (cat prefix "-stage") :html (stage-html (live:current-run)))))
+
 ;;; The front page
 
 (defun front-parts (page)
   (let* ((run (live:current-run)) (open-p (eq (getf run :phase) :open)))
     (list*
      (list "gf-phase" :html
-           (cond (open-p "Ask for what you want. It counts once you have put your initials to it.")
-                 ((getf run :shoppers)
-                  (format nil "~{~A~^ and ~} ~:[are~;is~] shopping." (getf run :shoppers)
-                          (null (rest (getf run :shoppers)))))
-                 (t "The shopping is on.")))
+           (if open-p
+               "Ask for what you want. It counts once you have put your initials to it."
+               "<a href='/grocery/shop'>Go to the shopping</a>"))
      (list "gf-say" :html (escape-html (or (getf page :say) "")))
      (list "gf-people" :html
            (join-html (loop for (who signed) in (run:people run)
                             collect (format nil "<a class='gr-chip~:[~; gr-signed~]' href='/grocery/for/~A'>~A~:[~; ✓~]</a> "
                                             signed who who signed))))
      (list "gf-waiting" :html
-           (let ((waiting (loop for (who signed) in (run:people run)
-                                unless signed collect who)))
+           (let ((waiting (run:waiting run)))
              (if (and open-p waiting)
                  (format nil "No initials yet from ~{~A~^, ~}: what they had last time is on their page and does not count."
                          waiting)
@@ -213,10 +244,10 @@ is typed, is kept in PAGE's :TRIP."
                                                      (escape-html (amount-of (getf line :asked)
                                                                              (getf line :unit)))))))
                  "<p class='gr-quiet'>Nothing is asked for yet.</p>")))
-     (trip-parts "gf" page))))
+     (append (stage-parts "gf") (trip-parts "gf" page)))))
 
 (defparameter *front-shell*
-  (format nil "<div class='gr-page'>~A<h1>Grocery list</h1>~A<p id='gf-phase'></p>
+  (format nil "<div class='gr-page'>~A<h1>Grocery list</h1><div id='gf-stage' role='status'></div>~A<p id='gf-phase'></p>
 <h2>Who are you?</h2><div id='gf-people' class='gr-chips'></div>
 <div class='gr-line'><input type='text' id='gf-who' data-name='who' maxlength='5' size='6' placeholder='Initials' autocapitalize='characters' autocomplete='off'>
 <button class='gr-main' data-do='go'>That is me</button></div><p id='gf-say' class='gr-notice'></p>
@@ -291,7 +322,7 @@ the rows again under the finger."
     (append
      (list
       (list "gm-state" :html
-            (cond ((not open-p) "The shopping is on, so this cannot change now: tell the shoppers. The next list opens when they are done, with what you have here.")
+            (cond ((not open-p) "The list is final, so this cannot change now: tell the shoppers. The next list opens when they are done, with what you have here.")
                   (signed "Your initials are on it: this counts. You can still change it.")
                   (asks "None of this counts until you put your initials to it. What you had last time is here already: change what is different.")
                   (t "Add what you want, then put your initials to it.")))
@@ -336,6 +367,7 @@ the rows again under the finger."
                    (format nil "Take ~A and all of this off the list for good? <button data-do='leave'>Remove ~:*~A</button> <button data-do='stay'>No</button>" who))
                   (t (format nil "<button class='gr-plain' data-do='leaving'>~A has moved out</button>"
                              who)))))
+     (stage-parts "gm")
      (trip-parts "gm" page)
      (when open-p
        (loop for (id amount) in asks
@@ -357,7 +389,7 @@ the rows again under the finger."
           (section-options "other")))
 
 (defun member-shell (who)
-  (format nil "<div class='gr-page'>~A<h1>~A wants</h1>~A<p id='gm-state'></p>
+  (format nil "<div class='gr-page'>~A<h1>~A wants</h1><div id='gm-stage' role='status'></div>~A<p id='gm-state'></p>
 <div id='gm-asks'></div><p id='gm-say' class='gr-notice'></p>
 <div id='gm-add'><h2>Add</h2>
 <div class='gr-line'><input type='text' id='gm-search' data-name='query' maxlength='60' autocomplete='off'></div>
@@ -504,10 +536,10 @@ tolerance, unless TOLERANCE."
          (line (and (getf page :open)
                     (find (getf page :open) lines :key (lambda (line) (getf line :item))
                                                   :test #'equal)))
-         (waiting (loop for (who signed) in (run:people run) unless signed collect who)))
-    (list
+         (waiting (run:waiting run)))
+    (list*
      (list "gc-state" :html
-           (cond ((not open-p) "The shopping is on. <button data-do='reopen'>Back to the open list</button>")
+           (cond ((not open-p) "The list is final. <button data-do='reopen'>Back to the open list</button>")
                  (waiting (format nil "No initials from ~{~A~^, ~}: what they ask for is not counted here." waiting))
                  (t "Everybody has put their initials.")))
      (list "gc-say" :html (escape-html (or (getf page :say) "")))
@@ -531,16 +563,17 @@ tolerance, unless TOLERANCE."
                "<p class='gr-quiet'>Nothing is asked for yet.</p>"))
      (list "gc-start" :html
            (if (and open-p lines)
-               "<button class='gr-main' data-do='start'>Start the shopping</button>"
+               "<button class='gr-main' data-do='start'>Finalize grocery list</button>"
                ""))
      (list "gc-more" :class (if open-p "" "gr-none"))
      (list "gc-sheet" :class (if (and open-p line) "gr-sheet gr-up" "gr-sheet"))
      (list "gc-title" :html (escape-html (or (getf line :name) "")))
      (list "gc-wrong" :html (if line (escape-html (or (getf page :say) "")) ""))
-     (list "gc-reason" :html (if line (escape-html (reason-text line)) "")))))
+     (list "gc-reason" :html (if line (escape-html (reason-text line)) ""))
+     (stage-parts "gc"))))
 
 (defparameter *check-shell*
-  (format nil "<div class='gr-page'>~A<h1>Final check</h1><p id='gc-state'></p>
+  (format nil "<div class='gr-page'>~A<h1>Final check</h1><div id='gc-stage' role='status'></div><p id='gc-state'></p>
 <p class='gr-quiet'>Tap a number to say how much is in the kitchen, or to revise what to buy; tap a percentage to change the safety factor, how much more than the need to get.</p>
 <p id='gc-say' class='gr-notice'></p><div id='gc-list'></div>
 <div id='gc-more'><h2>Nobody asked, but we need</h2><div class='gr-line'><input type='text' id='gc-extra' data-name='extra' maxlength='60' autocomplete='off' placeholder='Toilet paper'><button data-do='extra'>Add</button></div></div>
@@ -646,7 +679,7 @@ tolerance, unless TOLERANCE."
                           ((equal what "reopen") (live:back-to-open))
                           ((equal what "start")
                            (when (live:start-shopping)
-                             (setf (url (location body)) "/grocery/shop")))))))))))))
+                             (setf (url (location body)) "/grocery")))))))))))))
 
 ;;; The shopping
 

@@ -43,6 +43,22 @@
 .gr-sync { font-size: 0.85rem; text-align: right; }
 .gr-away { font-weight: bold; }
 
+/* How far the list is: a bar over each stage, filled up to where it stands. */
+
+.gr-stages { display: flex; gap: 0.3rem; list-style: none; margin: 0.5rem 0; padding: 0; }
+.gr-stages li {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding-top: 0.3rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  text-align: left;
+  border-top: 0.4rem solid var(--rule);
+}
+.gr-stages .gr-past, .gr-stages .gr-now { border-color: var(--link); }
+.gr-stages .gr-now { font-weight: bold; }
+
 /* What is tapped: 44 px at least. */
 
 .gr-page button, .gr-page select, .gr-page input[type="text"], .gr-chip, .gr-links a {

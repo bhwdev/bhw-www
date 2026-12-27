@@ -97,6 +97,12 @@ to them. The day of the next trip stands on both pages below, where a tap on it
 opens a date picker; closing a list moves it two weeks on (or as many times two as
 it takes to come after the day of the closing).
 
+The front page, each person's and the final check show how far the list is:
+gathering while initials are awaited, the final check once everybody's are
+there, finalized, and shopping from the first shopper (or the first item got) on.
+"Finalize grocery list" on the final check settles what to buy and goes back to
+=/grocery=.
+
 - =/grocery= shows the list and who has not initialled it; =/grocery/for/BW= is
   what BW asks for, an address to bookmark. An amount is typed or stepped. What
   is in no section is written in under "Other", with the section it belongs to.

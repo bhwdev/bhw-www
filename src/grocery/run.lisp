@@ -16,7 +16,7 @@
            #:set-stock #:stock-of #:revise #:revised-of
            #:to-buy #:correction #:plan-line #:plan-lines
            #:start-shopping #:back-to-open #:close-run #:add-late
-           #:line-of #:bought
+           #:line-of #:bought #:waiting #:stage
            #:shopping #:with-shopping #:add-shopper #:remove-shopper
            #:row-of #:tick #:move-row #:hand-row #:note-aisle #:last-by #:share-out
            #:merge-shopping #:read-shopping)
@@ -395,6 +395,20 @@ now."
                                      (list line)))
              :rows (append (getf run :rows) (list (new-row line)))))
       run))
+
+(defun waiting (run)
+  "Those of RUN's people who have not put their initials to what they ask for."
+  (loop for (who signed) in (people run) unless signed collect who))
+
+(defun stage (run)
+  "How far RUN is: :ASKING while initials are awaited, :CHECKING once everybody
+has put theirs, :FINAL when what to buy is settled, and :SHOPPING from the first
+shopper, or the first item got, on."
+  (cond ((and (open-p run) (or (null (people run)) (waiting run))) :asking)
+        ((open-p run) :checking)
+        ((or (getf run :shoppers) (find-if (lambda (row) (getf row :got)) (getf run :rows)))
+         :shopping)
+        (t :final)))
 
 ;;; The shopping: what the browser changes too
 
