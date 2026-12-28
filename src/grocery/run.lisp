@@ -340,7 +340,7 @@ check's :REVISED; and what is to :BUY."
          (suggested (min *most* (to-buy asked correction (or stock 0)
                                         (getf item :tolerance) (getf item :pack))))
          (revised (revised-of run id)))
-    (list :item id :name (getf item :name) :unit (getf item :unit)
+    (list :item id :name (getf item :name) :unit (catalogue:size-of item)
           :section (getf item :section) :shop (getf item :shop)
           :asked asked :who (askers run id) :stock stock
           :percent (round (* 100 correction)) :tolerance (getf item :tolerance)
@@ -385,7 +385,7 @@ open stays so."
 now."
   (if (and (eq (getf run :phase) :shopping) (not (row-in (getf run :rows) (getf item :id))))
       (let ((line (list :item (getf item :id) :name (getf item :name)
-                        :unit (getf item :unit) :section (getf item :section)
+                        :unit (catalogue:size-of item) :section (getf item :section)
                         :shop (getf item :shop) :asked amount :who (list (list who amount))
                         :stock nil :percent 100 :tolerance 0
                         :suggested amount :revised nil :buy amount)))

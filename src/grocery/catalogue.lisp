@@ -6,7 +6,7 @@
   (:import-from #:alexandria #:ensure-list)
   (:export #:*sections* #:section-name #:section-tolerance
            #:*shops* #:*first-shop* #:shop-name
-           #:slug
+           #:slug #:word-weight #:size-of
            #:make-item #:printed-items)
   (:documentation
    "What the household's printed grocery sheet had on it, as the items a new
@@ -70,6 +70,52 @@ them: \"milk-2\"."
                                      (setf gap nil)
                                      (write-char char out))
                                     (t (setf gap t)))))))
+
+(defun word-weight (word slug)
+  "How much WORD says of what is called SLUG, or NIL when it is not in it, alone
+or in the plural: \"nut\" is in \"nuts-unsalted\" and not in \"hazelnut-spread\".
+A word that SLUG starts with says the most, then the longest."
+  (let ((word (slug word)) (name (format nil "-~A-" slug)))
+    (loop for form in (list word (format nil "~As" word) (format nil "~Aes" word))
+          for at = (search (format nil "-~A-" form) name)
+          when at return (+ (length word) (if (zerop at) 1000 0)))))
+
+(defparameter *sizes*
+  '(("bag" "carrot" "potato" "spinach" "frozen" "chicken nugget" "chicken bite" "french fries"
+     "coffee" "chip" "tortilla chip" "chocolate chip" "cranberry" "cranberries" "flour" "nut"
+     "peanut" "oat" "raisin" "seed" "sugar" "rice" "pretzel" "popcorn")
+    ("bottle" "bleach" "soap" "detergent" "cleaner" "honey" "hot sauce" "ketchup" "mustard"
+     "salad dressing" "oil" "juice" "sriracha" "vinegar" "syrup" "wine")
+    ("box" "butter" "hamburger patties" "pizza" "waffle" "ziplock bag" "swiffer" "cereal"
+     "cracker" "granola bar" "tea" "pasta")
+    ("bunch" "celery")
+    ("can" "coconut milk" "canned" "soup" "tuna")
+    ("carton" "cream" "almond milk" "broth")
+    ("case" "beer" "pop" "water")
+    ("head" "lettuce")
+    ("jar" "hazelnut spread" "mayonnaise" "salsa" "jam" "olive" "pasta sauce" "peanut butter"
+     "pickle" "spice")
+    ("loaf" "bread")
+    ("pack" "kiwi" "tomato" "cheese" "bacon" "fajita meat" "hot dog" "sandwich meat" "bagel"
+     "bun" "naan" "tortilla wrap" "lighter" "napkin" "cookie")
+    ("tub" "cream cheese" "sour cream" "yogurt" "ice cream")
+    ("whole one" "watermelon"))
+  "What things come in: (size word ...).  They say no weights or measures, which
+nobody has noted.")
+
+(defun size-of (item)
+  "What one of ITEM is, \"gal\" or \"bag of 5\": its :UNIT, once somebody has said
+it, or else a guess after its name, as BHW/GROCERY/AREAS makes of where it stands;
+\"\" when there is none."
+  (let ((unit (getf item :unit)) (slug (slug (getf item :name))) (best "") (most 0))
+    (if (string/= unit "")
+        unit
+        (loop for (size . words) in *sizes*
+              do (dolist (word words)
+                   (let ((weight (word-weight word slug)))
+                     (when (and weight (> weight most))
+                       (setf best size most weight))))
+              finally (return best)))))
 
 (defun make-item (name section &key (unit "") kind-p id)
   (list :id (or id (slug name)) :name name :unit unit :section section

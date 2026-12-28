@@ -77,21 +77,13 @@ has, those it starts with first; else in the one its section is given to.")
 
 (defun area-p (shop place) (and (member place (area-names shop) :test #'equal) t))
 
-(defun word-weight (word slug)
-  "How much WORD says of what is called SLUG, or NIL when it is not in it, alone
-or in the plural: \"nut\" is in \"nuts-unsalted\" and not in \"hazelnut-spread\"."
-  (let ((word (catalogue:slug word)) (name (format nil "-~A-" slug)))
-    (loop for form in (list word (format nil "~As" word) (format nil "~Aes" word))
-          for at = (search (format nil "-~A-" form) name)
-          when at return (+ (length word) (if (zerop at) 1000 0)))))
-
 (defun area-of (item shop)
   "The area of SHOP where ITEM, a plist of BHW/GROCERY/CATALOGUE's, should
 stand; NIL for no shop of ours."
   (let ((slug (catalogue:slug (getf item :name))) (best nil) (most 0))
     (loop for (name nil . words) in (shop-areas shop)
           do (dolist (word words)
-               (let ((weight (word-weight word slug)))
+               (let ((weight (catalogue:word-weight word slug)))
                  (when (and weight (> weight most))
                    (setf best name most weight)))))
     (or best

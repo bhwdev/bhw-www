@@ -106,6 +106,10 @@ there, finalized, and shopping from the first shopper (or the first item got) on
 - =/grocery= shows the list and who has not initialled it; =/grocery/for/BW= is
   what BW asks for, an address to bookmark. An amount is typed or stepped. What
   is in no section is written in under "Other", with the section it belongs to.
+  Under each item stands what one of it is ("1 = gal"), the same for everyone; a tap
+  changes it. Until somebody has said, it is a guess after the item's name
+  (=*sizes*= in =src/grocery/catalogue.lisp=), and who asks for something new that
+  has none is asked.
 - =/grocery/check= is the final check. For each item it says what to buy: what is
   asked, times how much the household uses of what it asks, less what is in the
   kitchen, rounded up to whole packs, or to the nearest pack of that and the

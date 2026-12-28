@@ -290,17 +290,34 @@ KIND, an item, if given."
 (defun chip-html (item asks)
   "ITEM as a button that asks for it, or that says it is asked for already."
   (let ((amount (second (assoc (getf item :id) asks :test #'equal))))
-    (format nil "<button class='gr-chip~:[~; gr-on~]' data-do='~:[add~;kind~]' data-arg='~A'>~A~:[~;…~]~@[ · ~A~]</button> "
+    (format nil "<button class='gr-chip~:[~; gr-on~]' data-do='~:[add~;kind~]' data-arg='~A'>~A~:[~;…~]~@[<small>, ~A</small>~]~@[ · ~A~]</button> "
             amount (getf item :kind-p) (getf item :id) (escape-html (getf item :name))
-            (getf item :kind-p) (and amount (amount-text amount)))))
+            (getf item :kind-p) (and (not (getf item :kind-p)) (size-text item))
+            (and amount (amount-text amount)))))
+
+(defun size-text (item)
+  "What one of ITEM is, as HTML, or NIL when nobody has said and none is guessed."
+  (let ((size (catalogue:size-of item)))
+    (and (string/= size "") (escape-html size))))
+
+(defun size-html (item open-p)
+  "What one of ITEM is, under its name; while OPEN-P a button to say another."
+  (let ((size (size-text item)))
+    (cond (open-p
+           (format nil "<button class='gr-plain gr-small' data-do='size' data-arg='~A'>~:[What is one of it?~;~:*1 = ~A~]</button>"
+                   (getf item :id) size))
+          (size (format nil "<small>1 = ~A</small>" size))
+          (t ""))))
+
+(defun tidy-unit (text) (bounded (clog-local:trim text) 24))
 
 (defun ask-html (id item amount open-p)
   "The row of ITEM, which a member asks for.  Its amount, while it can change, is
 a field, which holds what MEMBER-PARTS says apart: a change to it does not draw
 the rows again under the finger."
-  (format nil "<div class='gr-item'><span class='gr-what'><b>~A</b>~@[<small>~A</small>~]</span>~A</div>"
+  (format nil "<div class='gr-item'><span class='gr-what'><b>~A</b>~A</span>~A</div>"
           (escape-html (getf item :name))
-          (and (string/= (getf item :unit) "") (escape-html (getf item :unit)))
+          (size-html item open-p)
           (if open-p
               (format nil "<span class='gr-stepper'><button data-do='less' data-arg='~A' aria-label='Less'>−</button><input type='text' id='gm-asks-~:*~A' data-name='asks-~:*~A' inputmode='decimal' size='4' maxlength='8' autocomplete='off' aria-label='How much'><button data-do='more' data-arg='~:*~A' aria-label='More'>+</button><button data-do='drop' data-arg='~:*~A' aria-label='Remove'>✕</button></span>"
                       id)
@@ -318,6 +335,7 @@ the rows again under the finger."
          (query (string-trim " " (getf page :query)))
          (kind (and (getf page :kind) (live:find-item (getf page :kind))))
          (typing (getf page :typing))
+         (sizing (and open-p (getf page :sizing) (live:find-item (getf page :sizing))))
          (searching (or kind (string/= query ""))))
     (append
      (list
@@ -357,6 +375,9 @@ the rows again under the finger."
       (list "gm-own" :value (getf page :own))
       (list "gm-own-say" :html (escape-html (or (getf page :own-say) "")))
       (list "gm-sections" :class (if searching "gr-none" ""))
+      (list "gm-sheet" :class (if sizing "gr-sheet gr-up" "gr-sheet"))
+      (list "gm-sheet-title" :html (escape-html (or (getf sizing :name) "")))
+      (list "gm-size" :value (or (getf page :size) ""))
       (list "gm-sign" :html
             (cond ((not open-p) "")
                   (signed (format nil "<button data-do='unsign'>✓ ~A. Take my initials off</button>" who))
@@ -396,7 +417,10 @@ the rows again under the finger."
 <div id='gm-found' class='gr-chips'></div>
 <div id='gm-new'><select id='gm-section' data-name='section'>~A</select><button data-do='new'>Add as new</button></div>
 <div id='gm-sections'>~{~{<details><summary>~A</summary>~A<div id='gm-~A' class='gr-chips'></div></details>~}~}</div></div>
-<div id='gm-leave' class='gr-quiet'></div><div id='gm-sign' class='gr-sign'></div></div>"
+<div id='gm-leave' class='gr-quiet'></div><div id='gm-sign' class='gr-sign'></div>
+<div id='gm-sheet' class='gr-sheet'><div class='gr-sheet-head'><h2 id='gm-sheet-title'></h2><button data-do='close' aria-label='Close'>✕</button></div>
+<div class='gr-line'><label>One of it is a <input type='text' id='gm-size' data-name='size' maxlength='24' autocomplete='off' placeholder='32 oz jar, bag of 5'></label><button class='gr-main' data-do='save-size'>Save</button></div>
+<p class='gr-quiet'>This is the same for everyone. What was asked for already keeps its number.</p></div></div>"
           (head-html who) who (trip-html "gm") (section-options "other")
           (loop for (id name) in catalogue:*sections*
                 collect (list (escape-html name) (if (equal id "other") (own-html) "") id))))
@@ -415,7 +439,8 @@ the rows again under the finger."
     (if (null who)
         (no-such-page body "Whose list? <a href='/grocery'>Start here</a>.")
         (let ((page (list :query "" :section "other" :kind nil :say nil :leaving nil
-                          :own "" :own-section "other" :own-say nil :typing nil :trip nil))
+                          :own "" :own-section "other" :own-say nil :typing nil :trip nil
+                          :sizing nil :size ""))
               (element nil))
           (labels ((change (function &rest arguments)
                      (apply #'live:change-run function who arguments))
@@ -424,10 +449,21 @@ the rows again under the finger."
                            (value (funcall element "gm-search")) ""))
                    (amount (id)
                      (second (assoc id (run:asks-of (live:current-run) who) :test #'equal)))
+                   (ask-size (item)
+                     (setf page (put (put page :sizing (getf item :id))
+                                     :size (catalogue:size-of item)))
+                     ;; once the sheet is drawn, as nothing hidden takes the focus
+                     (post body (lambda () (focus (funcall element "gm-size")))))
+                   (save-size ()
+                     (when (getf page :sizing)
+                       (live:change-item (getf page :sizing) :unit (tidy-unit (getf page :size))))
+                     (setf page (put page :sizing nil)))
                    (add (item)
                      (when item
                        (unless (amount (getf item :id))
-                         (change #'run:ask (getf item :id) 4))
+                         (change #'run:ask (getf item :id) 4)
+                         ;; Who asks for what nobody has bought yet knows what it is.
+                         (unless (size-text item) (ask-size item)))
                        (setf page (put page :say (format nil "~A is on your list."
                                                          (getf item :name))))
                        (when (or (getf page :kind) (string/= (getf page :query) ""))
@@ -472,11 +508,17 @@ the rows again under the finger."
                                    (setf page (put page :section (bounded argument))))
                                   ((equal what "own")
                                    (setf page (put page :own (bounded argument))))
+                                  ((equal what "size")
+                                   (setf page (put page :size (bounded argument))))
                                   ((equal what "own-section")
                                    (setf page (put page :own-section (bounded argument))))
                                   ((uiop:string-prefix-p "asks-" what)
                                    (type-amount (subseq what 5) (bounded argument)))))
                            (:key (cond ((and (equal field "own") (equal what "Enter")) (add-own))
+                                       ((equal field "size")
+                                        (if (equal what "Enter")
+                                            (save-size)
+                                            (setf page (put page :sizing nil))))
                                        ((not (equal field "query")))
                                        ((equal what "Enter") (add-new))
                                        (t (clear))))
@@ -492,6 +534,9 @@ the rows again under the finger."
                                 ((equal what "back") (clear))
                                 ((equal what "new") (add-new))
                                 ((equal what "own") (add-own))
+                                ((and (equal what "size") item) (ask-size item))
+                                ((equal what "save-size") (save-size))
+                                ((equal what "close") (setf page (put page :sizing nil)))
                                 ((and (equal what "less") amount)
                                  (change #'run:ask argument (run:step-amount amount -1)))
                                 ((and (equal what "more") amount)
@@ -821,7 +866,7 @@ tolerance, unless TOLERANCE."
 (defun item-text (item)
   "What is known of ITEM, on a line."
   (format nil "~@[~A · ~]~A~{ · ~A~}~@[ · +~D %~]~@[ · packs of ~A~]"
-          (and (string/= (getf item :unit) "") (getf item :unit))
+          (let ((size (catalogue:size-of item))) (and (string/= size "") size))
           (catalogue:shop-name (getf item :shop))
           (loop for (shop place) in (getf item :places)
                 collect (format nil "~A: ~A" (catalogue:shop-name shop) (local::place-text place)))
@@ -856,7 +901,7 @@ tolerance, unless TOLERANCE."
                (or (second (assoc shop (getf item :places) :test #'equal)) ""))
              (open-item (item)
                (setf page (list :open (getf item :id)))
-               (loop for (id . text) in (list (cons "unit" (getf item :unit))
+               (loop for (id . text) in (list (cons "unit" (catalogue:size-of item))
                                               (cons "tolerance" (cat (getf item :tolerance)))
                                               (cons "pack" (amount-text (getf item :pack)))
                                               (cons "at-sams" (place item "sams"))
@@ -879,7 +924,7 @@ tolerance, unless TOLERANCE."
                        ((not (and pack (plusp pack)))
                         (setf page (put page :say "A pack is a number, such as 1 or 6.")))
                        (t (live:change-item
-                           id :unit (bounded (clog-local:trim (or (getf page :unit) (getf item :unit))) 24)
+                           id :unit (tidy-unit (or (getf page :unit) (getf item :unit)))
                               :tolerance tolerance :pack pack
                               :shop (if (assoc shop catalogue:*shops* :test #'equal)
                                         shop (getf item :shop))
@@ -972,8 +1017,7 @@ box to tick each: ticked and with the amount got where RUN says so."
                          (loop for item in here
                                collect (format nil "<li><span class='gr-box'></span> ~A~@[ <small>(~A)</small>~] <span class='gr-blank~:[~; gr-long~]'></span></li>"
                                                (escape-html (getf item :name))
-                                               (and (string/= (getf item :unit) "")
-                                                    (escape-html (getf item :unit)))
+                                               (size-text item)
                                                (getf item :kind-p)))))))
 
 (defun paper-shell (heading links)
