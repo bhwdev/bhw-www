@@ -114,11 +114,18 @@ there, finalized, and shopping from the first shopper (or the first item got) on
   second. It is taken over three lists and kept between a half and twice what is
   asked. A tap on a number revises it, and one on the percentage changes the
   item's tolerance, there called its safety factor, for this list and later ones.
-- =/grocery/shop= is the shopping. Each shopper sees how far the other is, and
-  what is left can be shared out again at any time. An item that is not there
+- =/grocery/shop= is the shopping. The first shopper to join goes through the shop
+  from its near end and the last from the far end, until they meet. Over the list
+  stands the next stop: the closest group of items with anything left for that
+  shopper, from where they got something last. Each sees how far the other is, and
+  what is left can be shared out at any time, so that nobody gets the same. An item that is not there
   moves to the other shop's list, and after two trips it starts there. Where a
   shopper says an item stands is kept, and orders the list from then on;
-  =/grocery/items= has the way through each shop, to be put in order once.
+  =/grocery/items= has the way through each shop, to be put in order once. Until an
+  item's aisle is noted it is under the area where it should be, a best guess
+  (=src/grocery/areas.lisp=): neither shop publishes its aisles, so Meijer's areas
+  are after [[http://www.mycoldwater.com/meijer_map.html][a map of another of its shops]], and Sam's Club's after how its clubs are
+  laid out as a rule.
 - =/grocery/print= is the list on paper, =/grocery/print/blank= an empty form, and
   =/grocery/past= the closed lists, which cannot be changed.
 

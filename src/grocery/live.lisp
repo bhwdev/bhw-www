@@ -5,12 +5,13 @@
   (:use #:common-lisp)
   (:import-from #:bordeaux-threads)
   (:import-from #:cl-ppcre)
-  (:local-nicknames (#:catalogue #:bhw/grocery/catalogue)
+  (:local-nicknames (#:areas #:bhw/grocery/areas)
+                    (#:catalogue #:bhw/grocery/catalogue)
                     (#:db #:bhw/grocery/database)
                     (#:run #:bhw/grocery/run))
   (:export #:open-lists #:close-lists
            #:current-run #:past-runs #:past-run #:revision
-           #:items #:find-item #:places #:plan #:orders
+           #:items #:find-item #:places #:place-of #:plan #:orders
            #:change-run #:change-shopping
            #:new-item #:change-item #:tidy-place #:set-place #:move-place
            #:start-shopping #:back-to-open #:close-run #:share-out #:adopt
@@ -25,14 +26,14 @@ it; a page has it post the drawing to its own thread.  A subscriber that
 signals an error is dropped.
 
 What the shopping teaches: where an item stands, once a shopper notes it
-\(LEARN-PLACES); and after two trips on which the first shop has not had it, to
+\(LEARN-PLACES; until then BHW/GROCERY/AREAS has a guess); and after two trips on which the first shop has not had it, to
 look in the second at once (LEARN-SHOPS)."))
 
 (in-package #:bhw/grocery/live)
 
 (defvar *run* nil "The list there is now.")
 (defvar *items* '() "Every item, by name.")
-(defvar *places* '() "(shop . places) of each shop.")
+(defvar *places* '() "(shop . places) of each shop, its areas among them.")
 (defvar *revision* 0 "How many changes there have been.")
 
 (defvar *lock* (bordeaux-threads:make-recursive-lock "grocery"))
@@ -52,7 +53,7 @@ look in the second at once (LEARN-SHOPS)."))
   "Read the store, which is open, and make the first list if it has none."
   (setf *items* (db:all-items)
         *places* (loop for (shop) in catalogue:*shops*
-                       collect (cons shop (db:shop-places shop)))
+                       collect (cons shop (areas:with-areas shop (db:shop-places shop))))
         *run* (or (db:last-run)
                   (db:save-run (run:new-run 1 (get-universal-time)))))
   (incf *revision*))
@@ -164,19 +165,27 @@ ARGUMENTS."
                                  "(?i)^\\s*aisle\\b" (bounded-name text) ""))))
     (and (string/= place "") (string-trim " " (subseq place 0 (min 24 (length place)))))))
 
-(defun with-place (place places)
-  "PLACES, in order, with PLACE among them: a numbered aisle before the first
-of a higher number, any other at the end."
+(defun with-place (place places &optional near)
+  "PLACES, in order, with PLACE among them: a numbered aisle before the first of
+a higher number, else after the last with one; any other, or the first with a
+number, after NEAR, where what stands there was thought to be; at the end when
+that is no place."
   (if (member place places :test #'string-equal)
       places
       (let* ((number (aisle-number place))
-             (at (and number (position-if (lambda (other)
-                                            (let ((n (aisle-number other)))
-                                              (and n (> n number))))
-                                          places))))
-        (if at
-            (append (subseq places 0 at) (list place) (nthcdr at places))
-            (append places (list place))))))
+             (higher (and number (position-if (lambda (other)
+                                                (let ((n (aisle-number other)))
+                                                  (and n (> n number))))
+                                              places)))
+             (after (or (and number (position-if #'aisle-number places :from-end t))
+                        (position near places :test #'equal)))
+             (at (or higher (if after (1+ after) (length places)))))
+        (append (subseq places 0 at) (list place) (nthcdr at places)))))
+
+(defun place-of (item shop)
+  "Where ITEM stands in SHOP: as noted, or else the area it should be in."
+  (or (second (assoc shop (getf item :places) :test #'equal))
+      (areas:area-of item shop)))
 
 (defun put-places (shop places)
   (unless (equal places (places shop))
@@ -191,7 +200,7 @@ an empty TEXT."
     (let ((item (find-item id)) (place (tidy-place text)))
       (when (and item (assoc shop *places* :test #'equal))
         (when place
-          (put-places shop (with-place place (places shop)))
+          (put-places shop (with-place place (places shop) (place-of item shop)))
           ;; As it was spelled first.
           (setf place (find place (places shop) :test #'string-equal)))
         (let ((others (remove shop (getf item :places) :key #'first :test #'equal)))
@@ -208,13 +217,9 @@ an empty TEXT."
         (rotatef (nth from places) (nth to places))
         (put-places shop places)))))
 
-(defun place-in (item shop)
-  (second (assoc shop (getf item :places) :test #'equal)))
-
 (defun orders (&optional (lines (getf *run* :lines)))
   "The items of LINES as (shop items) for each shop, in the order one comes by
-them there: by place, and those that have none known after them, by the sheet's
-sections."
+them there, from the near end to the far one."
   (loop for (shop) in catalogue:*shops*
         collect
         (let ((places (places shop)))
@@ -223,13 +228,9 @@ sections."
                         (stable-sort
                          (loop for line in lines
                                for id = (getf line :item)
-                               for place = (place-in (find-item id) shop)
+                               for place = (place-of (find-item id) shop)
                                collect (cons (or (position place places :test #'equal)
-                                                 (+ (length places)
-                                                    (or (position (getf line :section)
-                                                                  catalogue:*sections*
-                                                                  :key #'first :test #'equal)
-                                                        0)))
+                                                 (length places))
                                              id))
                          #'< :key #'car))))))
 

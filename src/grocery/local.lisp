@@ -16,7 +16,8 @@
   (:import-from #:bhw/grocery/run
                 #:amount-text #:amount-of #:parse-amount #:step-amount #:row-of #:tick #:move-row
                 #:hand-row #:note-aisle #:last-by)
-  (:local-nicknames (#:catalogue #:bhw/grocery/catalogue)
+  (:local-nicknames (#:areas #:bhw/grocery/areas)
+                    (#:catalogue #:bhw/grocery/catalogue)
                     (#:live #:bhw/grocery/live))
   (:export #:*list-path* #:shop-data #:shop-version #:shop-text
            #:shopping-page #:shopper-in #:shop-shell #:serve
@@ -32,7 +33,11 @@ Their state is the shopping (BHW/GROCERY/RUN:SHOPPING), which the shoppers
 share; the page's own part is a plist: :ALL to show the other's items too,
 :DONE to show those got, :OPEN the item whose sheet is open, :AMOUNT and :AISLE
 as typed there, :UNDO the item last ticked and :SAY.  The data are what the list
-says of each item, and the way through the shops (SHOP-DATA)."))
+says of each item, and the way through the shops (SHOP-DATA).
+
+The first shopper goes through a shop from its near end, the last of two or more
+from the far one, so that they meet; over the list stands the closest group with
+anything left for the shopper, NEXT-STOP."))
 
 (in-package #:bhw/grocery/local)
 
@@ -45,7 +50,7 @@ says of each item, and the way through the shops (SHOP-DATA)."))
   "What the page shows of the list being shopped: its number, :RUN; the :SHOPS
 as (id name); the :LINES, each with its :ITEM, :NAME, :AMOUNT to buy as text and
 in quarters (:BUY), :WHO asked, its :UNIT and :SECTION, its :PLACES as (shop
-place) and :FIND, (shop address) of the shop's own search; and the :ORDERS, as
+place), those noted, and :AREAS, where it should be in each; and :FIND, (shop address) of the shop's own search; and the :ORDERS, as
 BHW/GROCERY/LIVE:ORDERS."
   (let* ((run (live:current-run)) (shopping-p (eq (getf run :phase) :shopping)))
     (list :run (getf run :number)
@@ -63,6 +68,8 @@ BHW/GROCERY/LIVE:ORDERS."
                                                                collect (cat who " " (amount-text amount))))
                                             :section (catalogue:section-name (getf line :section))
                                             :places (getf item :places)
+                                            :areas (loop for (id) in catalogue:*shops*
+                                                         collect (list id (areas:area-of item id)))
                                             :find (loop for (id nil search) in catalogue:*shops*
                                                         collect (list id (cat search
                                                                               (hunchentoot:url-encode
@@ -135,7 +142,8 @@ BHW/GROCERY/LIVE:ORDERS."
 
 (define-local-function section-of-shop (line shop)
   "What LINE stands under in the list of SHOP."
-  (let ((place (second (assoc-equal shop (getf line :places)))))
+  (let ((place (or (second (assoc-equal shop (getf line :places)))
+                   (second (assoc-equal shop (getf line :areas))))))
     (if place (place-text place) (getf line :section))))
 
 ;;; What a tap does
@@ -261,35 +269,129 @@ those neither shop has."
          "</span></button><button class='gr-more' data-do='open' data-arg='" item
          "' aria-label='More'>⋯</button></div>")))
 
-(define-local-function shop-rows-html (rows data shop who)
-  "ROWS under the places where they stand in SHOP."
-  (cat-all
-   (mapcar (lambda (entry)
-             (let* ((row (second entry)) (line (line-in data (getf row :item)))
-                    (here (section-of-shop line shop))
-                    (before (if (zerop (first entry))
-                                nil
-                                (section-of-shop
-                                 (line-in data (getf (nth (1- (first entry)) rows) :item))
-                                 shop))))
-               (cat (if (equal here before) "" (cat "<h3>" (escape-text here) "</h3>"))
-                    (row-html row line shop who))))
-           (enumerate rows))))
+(define-local-function stands-in (state data shop)
+  "The rows to be found in SHOP as (group row line), the group being the place
+they stand under, in the order one comes by them."
+  (mapcar (lambda (row)
+            (let ((line (line-in data (getf row :item))))
+              (list (section-of-shop line shop) row line)))
+          (rows-in state data shop)))
 
-(define-local-function shop-list-html (state page data who)
-  "The list, a shop after the other, and what neither had."
+(define-local-function groups-of (stands seen)
+  "SEEN and the groups of STANDS that are not in it, in order."
+  (if stands
+      (groups-of (cdr stands)
+                 (if (holds-p (first (car stands)) seen)
+                     seen
+                     (append seen (list (first (car stands))))))
+      seen))
+
+(define-local-function from-far-end-p (state who)
+  "True when WHO goes through the shops from the far end: the last to join of
+two or more."
+  (let ((shoppers (getf state :shoppers)))
+    (and (> (length shoppers) 1) (equal (car (reverse shoppers)) who))))
+
+(define-local-function last-stand (stands who)
+  "The one of STANDS that WHO got last, or NIL."
+  (let ((last (last-by (mapcar #'second stands) who nil)))
+    (if last
+        (find-if (lambda (stand) (equal (getf (second stand) :item) (getf last :item))) stands)
+        nil)))
+
+(define-local-function way-of (state stands who)
+  "The groups of STANDS as WHO goes by them, each (distance group): from the one
+where WHO got something last, or else from WHO's end of the shop, on; then what
+lies behind."
+  (let* ((groups (groups-of stands nil)) (far-p (from-far-end-p state who))
+         (last (last-stand stands who))
+         (here (cond (last (position-if (lambda (group) (equal group (first last))) groups))
+                     (far-p (1- (length groups)))
+                     (t 0)))
+         (entries (mapcar (lambda (entry)
+                            (list (max (- (first entry) here) (- here (first entry)))
+                                  (second entry) (first entry)))
+                          (enumerate groups)))
+         (lower (reverse (remove-if (lambda (entry) (>= (third entry) here)) entries)))
+         (higher (remove-if (lambda (entry) (<= (third entry) here)) entries)))
+    (append (remove-if-not (lambda (entry) (= (third entry) here)) entries)
+            (if far-p lower higher)
+            (if far-p higher lower))))
+
+(define-local-function closest (way best)
+  "The one of BEST, or NIL, and WAY at the least distance, the first of equals."
+  (if way
+      (closest (cdr way)
+               (if (or (null best) (< (first (car way)) (first best))) (car way) best))
+      best))
+
+(define-local-function stands-of-group (stands group)
+  (remove-if-not (lambda (stand) (equal (first stand) group)) stands))
+
+(define-local-function left-for (stands who)
+  "Those of STANDS that are WHO's to get still."
+  (remove-if (lambda (stand) (or (getf (second stand) :got) (not (mine-p (second stand) who))))
+             stands))
+
+(define-local-function next-stop (state data who)
+  "Where WHO goes next, in the first shop where anything is left, as (shop group
+stands started): the closest group with something for WHO, and that.  GROUP is NIL
+when nothing there is WHO's; NIL for nothing left in any shop."
+  (let ((shop (find-if (lambda (shop)
+                         (some (lambda (row) (null (getf row :got))) (rows-in state data shop)))
+                       (mapcar #'car (getf data :shops)))))
+    (if shop
+        (let* ((stands (stands-in state data shop)) (left (left-for stands who))
+               (group (second (closest (remove-if-not
+                                        (lambda (entry) (stands-of-group left (second entry)))
+                                        (way-of state stands who))
+                                       nil))))
+          (list shop group (stands-of-group left group) (last-stand stands who)))
+        nil)))
+
+(define-local-function stands-html (stands shop who)
+  (cat-all (mapcar (lambda (stand) (row-html (second stand) (third stand) shop who)) stands)))
+
+(define-local-function next-html (next data who)
+  "NEXT, a NEXT-STOP, over the list."
+  (cond ((null next) "")
+        ((second next)
+         (cat "<section class='gr-next'><h2>" (if (nth 3 next) "Next: " "Start at: ")
+              (escape-text (second next)) " <small>" (escape-text (shop-label data (first next)))
+              "</small></h2>" (stands-html (third next) (first next) who) "</section>"))
+        (t (cat "<section class='gr-next'><p>Nothing is left for you at "
+                (escape-text (shop-label data (first next)))
+                ". Share out what is left, or help the other.</p></section>"))))
+
+(define-local-function shop-list-html (state page data who next)
+  "The list but for what NEXT has, a shop after the other, by WHO's way through
+it, and what neither had."
   (cat-all
    (mapcar (lambda (shop)
-             (let* ((rows (rows-in state data shop))
-                    (left (remove-if (lambda (row) (getf row :got)) rows))
+             (let* ((stands (stands-in state data shop))
+                    (left (remove-if (lambda (stand) (getf (second stand) :got)) stands))
+                    (above (if (equal shop (first next))
+                               (mapcar (lambda (stand) (getf (second stand) :item)) (third next))
+                               nil))
                     (shown (remove-if-not
-                            (lambda (row) (or (getf page :all) (mine-p row who)))
-                            (if (getf page :done) rows left))))
-               (if rows
+                            (lambda (stand)
+                              (and (or (getf page :all) (mine-p (second stand) who))
+                                   (not (holds-p (getf (second stand) :item) above))))
+                            (if (getf page :done) stands left))))
+               (if stands
                    (cat "<h2>" (escape-text (shop-label data shop)) " <small>"
                         (if left (cat (length left) " left") "all got")
                         "</small></h2>"
-                        (cond (shown (shop-rows-html shown data shop who))
+                        (cond (shown
+                               (cat-all
+                                (mapcar (lambda (entry)
+                                          (let ((here (stands-of-group shown (second entry))))
+                                            (if here
+                                                (cat "<h3>" (escape-text (second entry)) "</h3>"
+                                                     (stands-html here shop who))
+                                                "")))
+                                        (way-of state stands who))))
+                              (above "")
                               (left "<p class='gr-quiet'>Nothing left for you here. Show everyone's, or share out what is left.</p>")
                               (t "")))
                    "")))
@@ -301,15 +403,22 @@ those neither shop has."
                                                  (not (equal (getf row :shop) "none"))))
                               (getf state :rows)))
          (got (remove-if-not (lambda (row) (getf row :got)) rows))
+         (all (remove-if-not (lambda (row) (and (getf row :got) (equal (getf row :by) who)))
+                             (getf state :rows)))
          (last (last-by (getf state :rows) who nil))
          (line (if last (line-in data (getf last :item)) nil)))
     (cat "<div class='gr-shopper" (if (equal who me) " gr-me" "") "'><b>" who "</b> "
-         (length got) "/" (length rows)
-         "<progress max='" (max 1 (length rows)) "' value='" (length got) "'></progress><small>"
+         (if rows
+             (cat (length got) "/" (length rows)
+                  "<progress max='" (length rows) "' value='" (length got) "'></progress>")
+             (cat (length all) " got"))
+         "<small>"
          (if line
              (cat (escape-text (section-of-shop line (getf last :shop))) ", "
                   (clock-text (getf last :at) offset))
-             "not started")
+             (cond ((from-far-end-p state who) "starts at the far end")
+                   ((cdr (getf state :shoppers)) "starts at the near end")
+                   (t "not started")))
          "</small></div>")))
 
 (define-local-function sheet-buttons-html (state data row who)
@@ -378,7 +487,8 @@ those neither shop has."
 (define-local-function shop-view (state page data environment)
   "What the page shows: see CLOG's SERVE-LOCALLY."
   (let* ((who (shopper-in (getf environment :path)))
-         (notice (shop-notice state data who)) (list-p (equal notice "")))
+         (notice (shop-notice state data who)) (list-p (equal notice ""))
+         (next (if list-p (next-stop state data who) nil)))
     (append
      (list
       (list "gl-notice" :html notice)
@@ -388,10 +498,11 @@ those neither shop has."
                                    (shopper-html state data shopper who (getf environment :offset)))
                                  (getf state :shoppers)))
                 ""))
+      (list "gl-next" :html (next-html next data who))
       (list "gl-filters" :class (if list-p "gr-filters" "gr-filters gr-none"))
       (list "gl-all" :class (if (getf page :all) "gr-on" ""))
       (list "gl-done" :class (if (getf page :done) "gr-on" ""))
-      (list "gl-list" :html (if list-p (shop-list-html state page data who) ""))
+      (list "gl-list" :html (if list-p (shop-list-html state page data who next) ""))
       (list "gl-say" :html
             (cond ((getf page :say) (escape-text (getf page :say)))
                   ((and (getf page :undo) list-p)
@@ -426,6 +537,7 @@ server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
 <span class='gr-sync' data-clog-status></span></header>" top
                 "<div id='@@-shoppers' class='gr-shoppers'></div>
 <p id='@@-notice' class='gr-notice'></p>
+<div id='@@-next'></div>
 <div id='@@-filters' class='gr-filters'><button id='@@-all' data-do='all'>Show everyone's</button>
 <button id='@@-done' data-do='done'>Show ticked</button>" buttons "</div>
 <div id='@@-list'></div>" foot "

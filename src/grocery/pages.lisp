@@ -835,7 +835,7 @@ tolerance, unless TOLERANCE."
 
 (defparameter *items-shell*
   (format nil "<div class='gr-page'>~A<h1>Items</h1><p id='gi-say' class='gr-notice'></p>
-<h2>The way through the shops</h2><p class='gr-quiet'>Aisles are noted while shopping, and stand here in the order you come by them.</p>
+<h2>The way through the shops</h2><p class='gr-quiet'>One of you starts at the top, the other at the bottom. Areas with a name are a best guess: put them in the order of the shop. Aisles are noted while shopping, and come among them.</p>
 ~{~{<details><summary>~A</summary><div id='gi-way-~A'></div></details>~}~}
 <h2>What we buy</h2><div id='gi-list'></div>
 <div id='gi-sheet' class='gr-sheet'><div class='gr-sheet-head'><h2 id='gi-title'></h2><button data-do='close' aria-label='Close'>✕</button></div>
@@ -951,7 +951,7 @@ box to tick each: ticked and with the amount got where RUN says so."
                (loop with before = nil
                      for (line . row) in here
                      for item = (live:find-item (getf line :item))
-                     for place = (second (assoc shop (getf item :places) :test #'equal))
+                     for place = (live:place-of item shop)
                      for under = (if place
                                      (local::place-text place)
                                      (catalogue:section-name (getf line :section)))

@@ -47,7 +47,10 @@ systems under `src/`:
   accounts: a list as a plist and what each thing done to it makes of it
   (`run`, with how much to buy and the merging of phones), its graph-db store of
   items, shops and lists (`database`), the printed sheet the store starts with
-  (`catalogue`), the one list there is now, its lock and its subscribers
+  (`catalogue`), the areas of each shop and which one an item should be in until
+  its aisle is noted (`areas`: a guess made when asked for, never stored with the
+  item; a shop's stored places have the areas among them, by name), the one list
+  there is now, its lock and its subscribers
   (`live`), the pages (`pages`) and the shopping page (`local`). Amounts are
   integers, in quarters. A page is a shell and a function giving what each of
   its parts holds (`pages::open-page`), drawn again after any change where they
