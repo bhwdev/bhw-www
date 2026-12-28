@@ -232,6 +232,7 @@
   border-radius: 0.8rem 0.8rem 0 0;
   box-shadow: 0 0 2rem rgba(0, 0, 0, 0.4);
 }
+.gr-sheet .gr-links { margin-top: 0.5rem; }
 .gr-sheet-head { display: flex; justify-content: space-between; align-items: center; }
 .gr-sheet-head h2 { margin: 0.25rem 0; }
 .gr-form label { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin: 0.35rem 0; }

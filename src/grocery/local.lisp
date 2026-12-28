@@ -31,9 +31,10 @@ SERVE-LOCALLY); and when it has one the server runs the same two
 
 Their state is the shopping (BHW/GROCERY/RUN:SHOPPING), which the shoppers
 share; the page's own part is a plist: :ALL to show the other's items too,
-:DONE to show those got, :OPEN the item whose sheet is open, :AMOUNT and :AISLE
-as typed there, :UNDO the item last ticked and :SAY.  The data are what the list
-says of each item, and the way through the shops (SHOP-DATA).
+:DONE to show those got, :OPEN the item whose sheet is open, :ASK the one whose
+place is asked for, :AMOUNT and :AISLE as typed there, :UNDO the item last
+ticked and :SAY.  The data are what the list says of each item, and the way
+through the shops (SHOP-DATA).
 
 The first shopper goes through a shop from its near end, the last of two or more
 from the far one, so that they meet; over the list stands the closest group with
@@ -46,15 +47,27 @@ anything left for the shopper, NEXT-STOP."))
 
 ;;; The list, for the page
 
+(defparameter *web-search* "https://www.google.com/search?q="
+  "The address that a search of the web follows.")
+
+(defun encoded (text) (hunchentoot:url-encode text :utf-8))
+
+(defun shop-search (name address)
+  "The address of a web search for something in the shop called NAME at ADDRESS:
+what is looked for comes after it."
+  (cat *web-search* (encoded (cat name ", " address ", "))))
+
 (defun shop-data ()
   "What the page shows of the list being shopped: its number, :RUN; the :SHOPS
-as (id name); the :LINES, each with its :ITEM, :NAME, :AMOUNT to buy as text and
-in quarters (:BUY), :WHO asked, its :UNIT and :SECTION, its :PLACES as (shop
-place), those noted, and :AREAS, where it should be in each; and :FIND, (shop address) of the shop's own search; and the :ORDERS, as
-BHW/GROCERY/LIVE:ORDERS."
+as (id name search), SEARCH being its SHOP-SEARCH, which a line's :QUERY follows;
+the :LINES, each with its :ITEM, :NAME, amount to buy in quarters (:BUY), :WHO
+asked, its :UNIT and :SECTION, its :PLACES as (shop place), those noted, and
+:AREAS, where it should be in each; and :FIND, (shop address) of the shop's own
+search; and the :ORDERS, as BHW/GROCERY/LIVE:ORDERS."
   (let* ((run (live:current-run)) (shopping-p (eq (getf run :phase) :shopping)))
     (list :run (getf run :number)
-          :shops (loop for (id name) in catalogue:*shops* collect (list id name))
+          :shops (loop for (id name nil address) in catalogue:*shops*
+                       collect (list id name (shop-search name address)))
           :lines (and shopping-p
                       (loop for line in (getf run :lines)
                             for item = (live:find-item (getf line :item))
@@ -71,9 +84,8 @@ BHW/GROCERY/LIVE:ORDERS."
                                             :areas (loop for (id) in catalogue:*shops*
                                                          collect (list id (areas:area-of item id)))
                                             :find (loop for (id nil search) in catalogue:*shops*
-                                                        collect (list id (cat search
-                                                                              (hunchentoot:url-encode
-                                                                               (getf line :name) :utf-8)))))))
+                                                        collect (list id (cat search (encoded (getf line :name)))))
+                                            :query (encoded (cat (getf line :name) " aisle")))))
           :orders (and shopping-p (live:orders)))))
 
 (defvar *text* nil "(REVISION VERSION TEXT) of the last SHOP-DATA made.")
@@ -100,7 +112,7 @@ BHW/GROCERY/LIVE:ORDERS."
 
 (defun shopping-page ()
   "The page's own part of the state, to begin with."
-  (list :all t :done nil :open nil :amount "" :aisle "" :undo nil :say nil))
+  (list :all t :done nil :open nil :ask nil :amount "" :aisle "" :undo nil :say nil))
 
 ;;; What the browser runs too, from here on
 
@@ -119,7 +131,7 @@ BHW/GROCERY/LIVE:ORDERS."
 (define-local-function shop-start (environment)
   (if environment
       (list (list :run 0 :shoppers nil :rows nil)
-            (list :all t :done nil :open nil :amount "" :aisle "" :undo nil :say nil))
+            (list :all t :done nil :open nil :ask nil :amount "" :aisle "" :undo nil :say nil))
       nil))
 
 (define-local-function line-in (data item)
@@ -155,7 +167,7 @@ BHW/GROCERY/LIVE:ORDERS."
 (define-local-function open-sheet (state page data item)
   (let ((row (row-of state item)) (line (line-in data item)))
     (if (and row line)
-        (put (put (put page :open item)
+        (put (put (put (put page :open item) :ask nil)
                   :amount (amount-text (or (getf row :got) (getf line :buy))))
              :aisle (or (place-of-row row line (getf row :shop)) ""))
         page)))
@@ -194,7 +206,11 @@ BHW/GROCERY/LIVE:ORDERS."
       ((equal what "all") (shop-result state (put page :all (not (getf page :all)))))
       ((equal what "done") (shop-result state (put page :done (not (getf page :done)))))
       ((equal what "open") (shop-result state (open-sheet state page data argument)))
-      ((equal what "close") (shop-result state (put page :open nil)))
+      ((equal what "ask")
+       (shop-result state (if (line-in data argument)
+                              (put (put page :ask argument) :open nil)
+                              page)))
+      ((equal what "close") (shop-result state (put (put page :open nil) :ask nil)))
       ((null open) (shop-result state page))
       ((equal what "less")
        (shop-result state (step-typed page data -1)))
@@ -235,7 +251,7 @@ BHW/GROCERY/LIVE:ORDERS."
           ((and (eq (first event) :key) (equal (nth 3 event) "aisle") (equal what "Enter"))
            (shop-click "aisle" nil state page data who now))
           ((and (eq (first event) :key) (equal what "Escape"))
-           (shop-result state (put page :open nil)))
+           (shop-result state (put (put page :open nil) :ask nil)))
           (t (list state page nil nil nil)))))
 
 ;;; What it shows
@@ -266,7 +282,10 @@ those neither shop has."
              "")
          "</small></span><span class='gr-much'>"
          (escape-text (amount-of (or (getf row :got) (getf line :buy)) (getf line :unit)))
-         "</span></button><button class='gr-more' data-do='open' data-arg='" item
+         "</span></button>"
+         "<button class='gr-more' data-do='ask' data-arg='" item
+         "' aria-label='Help me find it'>?</button>"
+         "<button class='gr-more' data-do='open' data-arg='" item
          "' aria-label='More'>⋯</button></div>")))
 
 (define-local-function stands-in (state data shop)
@@ -471,6 +490,25 @@ it, and what neither had."
                          "'>Find it on the shop's site</a>")
                     ""))))))
 
+(define-local-function ask-parts (page data)
+  "The sheet for an item its shopper cannot find: which shop they are in, each
+answer a link to a search of the web for the item there.  Links, as a browser
+opens a page of its own for nothing but a tap."
+  (let ((line (if (getf page :ask) (line-in data (getf page :ask)) nil)))
+    (list
+     (list "gl-ask" :class (if line "gr-sheet gr-up" "gr-sheet"))
+     (list "gl-ask-title" :html
+           (if line (cat "Find " (escape-text (getf line :name))) ""))
+     (list "gl-ask-shops" :html
+           (if line
+               (cat-all
+                (mapcar (lambda (shop)
+                          (cat "<a target='_blank' rel='noopener noreferrer' href='"
+                               (escape-text (cat (third shop) (getf line :query))) "'>"
+                               (escape-text (second shop)) "</a>"))
+                        (getf data :shops)))
+               "")))))
+
 (define-local-function shop-notice (state data who)
   "What the page says when there is no list to show, or \"\"."
   (cond ((null data) "The list is not on this phone. Open this page once with a connection, before going, and it will be.")
@@ -509,7 +547,8 @@ it, and what neither had."
                    (cat "Got " (escape-text (getf (line-in data (getf page :undo)) :name))
                         " <button data-do='undo'>Undo</button>"))
                   (t ""))))
-     (sheet-parts state (if list-p page (put page :open nil)) data who))))
+     (sheet-parts state (if list-p page (put page :open nil)) data who)
+     (ask-parts (if list-p page (put page :ask nil)) data))))
 
 (define-local-function ago-text (seconds)
   (cond ((< seconds 60) "just now")
@@ -550,7 +589,11 @@ server alone can do: TOP over the list, BUTTONS in the bar and FOOT under it."
 <button class='gr-main' data-do='got'>Got this much</button></div>
 <p id='@@-sheet-say' class='gr-notice'></p>
 <div id='@@-sheet-aisle' class='gr-line'></div>
-<div id='@@-sheet-more' class='gr-buttons'></div></div></div>")
+<div id='@@-sheet-more' class='gr-buttons'></div></div>
+<div id='@@-ask' class='gr-sheet'><div class='gr-sheet-head'><h2 id='@@-ask-title'></h2>
+<button data-do='close' aria-label='Close'>✕</button></div>
+<p>Which shop are you in?</p>
+<div id='@@-ask-shops' class='gr-links'></div></div></div>")
    prefix))
 
 (defun serve ()

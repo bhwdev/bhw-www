@@ -47,10 +47,12 @@ tolerance).")
   (or (third (assoc id *sections* :test #'equal)) 10))
 
 (defparameter *shops*
-  '(("sams" "Sam's Club" "https://www.samsclub.com/s/")
-    ("meijer" "Meijer" "https://www.meijer.com/shopping/search.html?text="))
-  "The shops in the order they are gone to: (id name address), the address one
-that a search follows.")
+  '(("sams" "Sam's Club" "https://www.samsclub.com/s/"
+     "31020 John R Rd, Madison Heights, MI 48071")
+    ("meijer" "Meijer" "https://www.meijer.com/shopping/search.html?text="
+     "1005 E 13 Mile Rd, Madison Heights, MI 48071"))
+  "The shops in the order they are gone to: (id name search address), SEARCH the
+address on the web that a search follows, and ADDRESS where the shop is.")
 
 (defparameter *first-shop* (first (first *shops*)))
 

@@ -575,6 +575,7 @@ got."
 (defparameter *events*
   '((:click "tick" "milk-2") (:click "tick" "honey") (:click "tick" "waffles") (:click "undo" nil) (:click "all" nil)
     (:click "done" nil) (:click "open" "milk-2") (:click "open" "nothing") (:click "less" nil)
+    (:click "ask" "honey") (:click "ask" "nothing")
     (:click "more" nil) (:click "got" nil) (:input "amount" "1 1/2") (:input "amount" "x")
     (:input "amount" "0") (:key "Enter" nil "amount") (:click "move" "meijer") (:click "move" "none")
     (:click "move" "elsewhere") (:click "hand" "DM") (:click "hand" "XX")
@@ -663,6 +664,32 @@ s=r[0];p=r[1];print(JSON.stringify([s,p,f_shop_view(s,p,d,e)]));}~%~}"
         (do-events '(:input "amount" "6.5") '(:key "Enter" nil "amount"))
         (expect-equal 26 (got))
         (expect-equal nil (getf page :open))))))
+
+(deftest an-item-is-searched-for-in-the-shop (:suite grocery)
+  (with-lists ()
+    (ask-all "BW" '("milk-2" 8))
+    (live:start-shopping)
+    (let ((state (run:shopping (live:current-run))) (data (local:shop-data))
+          (environment '(:path "/grocery/shop/BW" :now 9 :offset 0)))
+      (labels ((after (page &rest event)
+                 (second (local:shop-update event state page data environment)))
+               (shown (id page) (part id (local:shop-view state page data environment))))
+        (let* ((page (local:shopping-page)) (asked (after page :click "ask" "milk-2"))
+               (opened (after asked :click "open" "milk-2")))
+          (expect (search "data-do='ask' data-arg='milk-2'" (shown "gl-next" page)))
+          (expect-equal "" (shown "gl-ask-title" page))
+          (expect-equal "Find Milk, 2%" (shown "gl-ask-title" asked))
+          ;; the shop, where it is, and the item
+          (expect-equal '("https://www.google.com/search?q=Sam&#39;s%20Club%2C%2031020%20John%20R%20Rd%2C%20Madison%20Heights%2C%20MI%2048071%2C%20Milk%2C%202%25%20aisle"
+                          "https://www.google.com/search?q=Meijer%2C%201005%20E%2013%20Mile%20Rd%2C%20Madison%20Heights%2C%20MI%2048071%2C%20Milk%2C%202%25%20aisle")
+                        (cl-ppcre:all-matches-as-strings "(?<=href=')[^']+"
+                                                         (shown "gl-ask-shops" asked)))
+          ;; one sheet at a time, and closed as the other is
+          (expect-equal '(nil "milk-2") (list (getf opened :ask) (getf opened :open)))
+          (expect-equal nil (getf (after opened :click "ask" "milk-2") :open))
+          (expect-equal nil (getf (after asked :click "close" nil) :ask))
+          (expect-equal nil (getf (after asked :key "Escape" nil nil) :ask))
+          (expect-equal nil (getf (after page :click "ask" "nothing") :ask)))))))
 
 (deftest the-next-stop-is-the-closest (:suite grocery)
   (with-lists ()

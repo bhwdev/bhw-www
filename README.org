@@ -126,6 +126,9 @@ there, finalized, and shopping from the first shopper (or the first item got) on
   (=src/grocery/areas.lisp=): neither shop publishes its aisles, so Meijer's areas
   are after [[http://www.mycoldwater.com/meijer_map.html][a map of another of its shops]], and Sam's Club's after how its clubs are
   laid out as a rule.
+  The question mark beside an item is for one that cannot be found: it asks which
+  shop the shopper is in, and the answer opens a web search for the shop, its
+  address (=*shops*= in =src/grocery/catalogue.lisp=), the item and "aisle".
 - =/grocery/print= is the list on paper, =/grocery/print/blank= an empty form, and
   =/grocery/past= the closed lists, which cannot be changed.
 
