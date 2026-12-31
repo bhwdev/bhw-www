@@ -11,7 +11,9 @@
            #:close-database
 
            #:find-source
+           #:last-source
            #:save-source
+           #:url-of
            #:etag-of
            #:last-modified-of
            #:checked-of
@@ -70,6 +72,15 @@ Maildir."
 (defun find-source (url)
   "The SOURCE vertex of the feed at URL, or NIL before its first poll."
   (graph-db:unique-lookup *database* 'source 'url url))
+
+(defun last-source ()
+  "The SOURCE vertex of the feed polled last, or NIL when none ever was."
+  (let ((last nil))
+    (dolist (source (graph-db:map-vertices #'identity *database*
+                                           :vertex-type 'source :collect-p t)
+                    last)
+      (when (or (null last) (> (checked-of source) (checked-of last)))
+        (setf last source)))))
 
 (defun save-source (url &key etag last-modified checked succeeded failures)
   "Record of the feed at URL what the keywords say, each in place of what was

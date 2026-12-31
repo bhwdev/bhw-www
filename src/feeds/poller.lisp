@@ -24,7 +24,8 @@
 that <data-root>/feeds/feeds.scm lists (BHW/FEEDS/SUBSCRIPTIONS) and delivers
 each new item as a message to the Maildir <data-root>/feeds/maildir/, one
 folder for all feeds, with a feed's tags as Keywords.  mbsync fetches it from
-there over SSH, by way of Dovecot.  Without the list, nothing is polled.
+there over SSH, by way of Dovecot.  Without the list, nothing is polled, which
+the log and a message say, once.
 
 The list is read again at each sweep, once a minute, so a feed added to it is
 polled within the minute, and then each *INTERVAL*, one feed at a time.  Of a
@@ -276,13 +277,45 @@ problem is logged once."
           (log-line "the list does not read, the one before is polled: ~A" problem)))
       *subscriptions*)))
 
+(defun report-missing-list (now)
+  "Say that there is no list: in the log, once, and by a message, once until
+feeds are polled again, also when the server is started again meanwhile.  The
+message is given as the last polled feed's, as the laptop shows only messages
+of a feed on the list; when none was ever polled, there is no message."
+  (let ((problem (format nil "there is no ~A" (uiop:native-namestring (list-file))))
+        (source (db:last-source)))
+    (unless (equal problem *list-problem*)
+      (setf *list-problem* problem)
+      (log-line "nothing is polled: ~A" problem))
+    (when source
+      (let ((key (hash "notice" "no list" (princ-to-string (db:checked-of source)))))
+        (bt:with-lock-held (*store-lock*)
+          (unless (db:entry-digest key)
+            (mail:deliver
+             (maildir) key
+             (mail:html-message
+              :key key :from "Feeds" :date now :feed-url (db:url-of source)
+              :subject "Feeds not polled: no list"
+              :html (format nil "<!DOCTYPE html>
+<html><head><meta charset=\"utf-8\"></head><body>
+<p>No feed is polled: ~A. The last poll was on ~A.</p>
+<p>What leaves a feed before the list is back is missed. This is said once,
+until feeds are polled again.</p>
+</body></html>
+"
+                            (escape-html problem)
+                            (mail:date-header (db:checked-of source)))))
+            (db:save-entry key "notice")))))))
+
 (defun poll-feeds (&key all)
-  "Poll the feeds of the list that are due, or, with ALL, every one."
-  (when (probe-file (list-file))
-    (dolist (subscription (subscriptions))
-      (when (or all (due-p subscription (get-universal-time)))
-        (poll-feed subscription)
-        (sleep *pause*)))))
+  "Poll the feeds of the list that are due, or, with ALL, every one.  Without
+a list, say so."
+  (if (probe-file (list-file))
+      (dolist (subscription (subscriptions))
+        (when (or all (due-p subscription (get-universal-time)))
+          (poll-feed subscription)
+          (sleep *pause*)))
+      (report-missing-list (get-universal-time))))
 
 ;;; The thread
 

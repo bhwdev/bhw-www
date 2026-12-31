@@ -79,9 +79,11 @@ systems under `src/`:
   graph-db store of what was delivered (`database`), and the thread that polls
   (`poller`, which keeps the last list that read while a new one does not).
   The list is `<data root>/feeds/feeds.scm`, which is private, so not in the
-  repository, and without which nothing is polled: the laptop's `feeds-sync`
-  job copies it there over SSH and fetches `<data root>/feeds/maildir/` with
-  mbsync, through Dovecot's `imap` on the host. An item's message is named by a
+  repository, and without which nothing is polled (the log and a message say so;
+  every notice has a listed feed's `X-Feed-URL`, as the laptop shows no other
+  message): the laptop's `feeds-sync` job copies it there over SSH and fetches
+  `<data root>/feeds/maildir/` with mbsync, through Dovecot's `imap` on the
+  host. An item's message is named by a
   hash of the feed's URL (without its scheme) and the item's id; a change to
   `poller::item-key` would deliver everything again, and one to
   `feed:html-text`, which `item-digest` hashes, replace every message still in

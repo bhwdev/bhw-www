@@ -563,6 +563,54 @@ answering from *SITE*, MAILDIR being the Maildir."
       (expect (not (member "https://example.org/c" asked :test #'string=)))
       (expect (stringp poller::*list-problem*)))))
 
+(deftest a-missing-list-is-reported-once (:suite feeds)
+  (with-feeds (maildir)
+    (let* ((poller::*pause* 0)
+           (poller::*interval* 0)
+           (poller::*subscriptions* '())
+           (poller::*list-problem* nil)
+           (log (make-string-output-stream))
+           (*error-output* log))
+      (flet ((messages ()
+               (remove "Feeds not polled: no list"
+                       (mapcar #'uiop:read-file-string
+                               (uiop:directory-files (uiop:subpathname maildir "new/")))
+                       :key (lambda (message) (header message "Subject"))
+                       :test-not #'equal))
+             (logged ()
+               (length (cl-ppcre:all-matches-as-strings
+                        "nothing is polled" (get-output-stream-string log))))
+             (write-list ()
+               (with-open-file (out (poller:list-file) :direction :output)
+                 (format out "~S~%" *url*))))
+        (serve '(:id "1"))
+        ;; no feed was ever polled: the log alone says it
+        (dotimes (i 2) (poller:poll-feeds))
+        (expect-equal 1 (logged))
+        (expect-equal '() (messages))
+        (write-list)
+        (poller:poll-feeds)
+        (expect (null poller::*list-problem*))
+        ;; the list goes
+        (delete-file (poller:list-file))
+        (dotimes (i 3) (poller:poll-feeds))
+        (expect-equal 1 (logged))
+        (expect-equal 1 (length (messages)))
+        ;; a message of a listed feed, or the laptop does not show it
+        (expect-equal *url* (header (first (messages)) "X-Feed-URL"))
+        (expect (search "feeds.scm" (message-html (first (messages)))))
+        ;; the server starts again: the log says it again, no message does
+        (setf poller::*list-problem* nil)
+        (poller:poll-feeds)
+        (expect-equal 1 (logged))
+        (expect-equal 1 (length (messages)))
+        ;; the list comes back, and goes again later
+        (write-list)
+        (poll (+ (get-universal-time) 60))
+        (delete-file (poller:list-file))
+        (poller:poll-feeds)
+        (expect-equal 2 (length (messages)))))))
+
 (deftest the-poller-starts-and-stops (:suite feeds)
   (with-feeds (maildir)
     (poller:start-poller)

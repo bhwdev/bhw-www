@@ -10,6 +10,7 @@
   (:local-nicknames (#:feed #:bhw/feeds/feed))
   (:export #:item-message
            #:html-message
+           #:date-header
            #:utf-8
            #:deliver
            #:find-message
