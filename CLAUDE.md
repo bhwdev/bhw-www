@@ -12,7 +12,13 @@ systems under `src/`:
 - `slack-bot/` -- the van-booking bot: its graph-db store (`database`),
   `nlp` / `booking-nlp`, the schedule spreadsheet
   (`van-booking`, through the Apps Script in `van-booking.gs`), and the Slack
-  endpoints and reminder scheduler (`bot`).
+  endpoints and reminder scheduler (`bot`). Trips are found and ordered by date
+  (`trip-date`, an integer as 20270102), never by the sheet's label; neither the
+  labels nor the tabs' names have a year, so a tab's is the one that puts it
+  nearest today (`booking-nlp:nearest-dates`), a label's is its tab's, and a label
+  whose weekday contradicts its date has none. Slack's text is made plain once
+  where it comes in (`bot::unescape-slack-text`) and escaped once, in
+  `post-slack-message`, which everything posted must go through.
 - `plp/` -- the praise lyrics presenter: a song as data, its text format
   (chords written in the words as `[G]`), its slides and the transposing of
   its chords (`song`), its graph-db store of songs, tags and setlists

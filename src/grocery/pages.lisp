@@ -365,8 +365,11 @@ the rows again under the finger."
                           (join-html (loop for item in found repeat 40
                                            collect (chip-html item asks)))
                           (cond (kind "<button data-do='back'>Not that</button>")
-                                ((find (catalogue:slug query) found
-                                       :key (lambda (item) (getf item :id)) :test #'equal)
+                                ((find-if (lambda (item)
+                                            (and (not (getf item :kind-p))
+                                                 (string= (catalogue:name-key query)
+                                                          (catalogue:name-key (getf item :name)))))
+                                          found)
                                  "")
                                 (t "<p class='gr-quiet'>Or add it as something new, under:</p>"))))
                 ""))
@@ -470,7 +473,7 @@ the rows again under the finger."
                          (clear))))
                    (add-new ()
                      (let ((name (getf page :query)))
-                       (unless (string= (catalogue:slug name) "")
+                       (unless (string= (catalogue:name-key name) "")
                          (add (live:new-item name (getf page :section)
                                              (and (getf page :kind)
                                                   (live:find-item (getf page :kind))))))))

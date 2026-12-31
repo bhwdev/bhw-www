@@ -150,6 +150,39 @@ see https://example.org/x?a=1&amp;b=2.</summary></entry>
       (expect (search "<img src=\"https://example.org/t.jpg\">" (feed:item-content three)))
       (expect (search "<p>Words</p>" (feed:item-content three))))))
 
+(deftest links-in-plain-text (:suite feeds)
+  (flet ((link (url) (format nil "<a href=\"~A\">~:*~A</a>" url)))
+    (loop for (text html)
+            in `(("see \"https://example.com/a\" now"
+                  ,(format nil "see &quot;~A&quot; now" (link "https://example.com/a")))
+                 ("'https://example.com/a', <https://example.com/b>"
+                  ,(format nil "&#39;~A&#39;, &lt;~A&gt;"
+                           (link "https://example.com/a") (link "https://example.com/b")))
+                 ("(https://example.com/a?b=1&c=2)."
+                  ,(format nil "(~A)." (link "https://example.com/a?b=1&amp;c=2")))
+                 (,(format nil "https://a.example/~C~%<b>" #\Return)
+                  ,(format nil "~A<br>~%&lt;b&gt;" (link "https://a.example/")))
+                 ("no link & none" "no link &amp; none")
+                 ("" ""))
+          do (expect-equal html (feed::text-html text) :description text))))
+
+(deftest relative-urls (:suite feeds)
+  (loop for (url absolute)
+          in '(("a b.html" "https://x.org/d/a%20b.html")
+               ("a%20b.html" "https://x.org/d/a%20b.html")
+               ("/été.mp3?q=1&r=a b" "https://x.org/%C3%A9t%C3%A9.mp3?q=1&r=a%20b")
+               ("%C3%A9t%C3%A9.mp3" "https://x.org/d/%C3%A9t%C3%A9.mp3")
+               ("a%26b/100%" "https://x.org/d/a%26b/100%25")
+               ("a[1]|\"2\".mp3" "https://x.org/d/a%5B1%5D%7C%222%22.mp3")
+               ("../e#f g" "https://x.org/e#f%20g")
+               ("//y.org/a b" "https://y.org/a%20b")
+               ;; an absolute one is left as it is
+               ("https://y.org/a b" "https://y.org/a b"))
+        do (expect-equal absolute (feed::resolve url "https://x.org/d/index.html")
+                         :description url))
+  (expect-equal "https://x.org/a%20b/c" (feed::resolve "c" "https://x.org/a b/"))
+  (expect-equal nil (feed::resolve "a b" nil)))
+
 (deftest what-is-no-feed (:suite feeds)
   (dolist (text '("<!DOCTYPE html><html><head><title>503</title></head></html>" "" "not XML" "<opml/>"))
     (expect-signals error (parse text)))

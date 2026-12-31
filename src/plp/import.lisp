@@ -755,11 +755,14 @@ LINES between them, the page's line having been broken, share its chords."
   (uiop:subpathname (db:plp-directory) "staging/"))
 
 (defun pdftotext (pdf &rest options)
-  "The output of poppler's pdftotext on PDF with OPTIONS, as a string.
+  "The output of poppler's pdftotext on PDF, a pathname or the name of the file
+as the system has it, with OPTIONS, as a string.
 Poppler is in no profile (MuPDF is the PDF tool there), so guix shell
 fetches it for the run."
   (uiop:run-program (append (list "guix" "shell" "poppler" "--" "pdftotext")
-                            options (list (namestring pdf) "-"))
+                            options
+                            ;; NAMESTRING would escape a [ or a * as Lisp does.
+                            (list (if (stringp pdf) pdf (uiop:native-namestring pdf)) "-"))
                     :output :string
                     :external-format :utf-8
                     :error-output nil))

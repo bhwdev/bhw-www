@@ -194,6 +194,16 @@ BHW/BIBLE/DATABASE), so elsewhere they skip."))
 ;;; =====================================================================
 ;;; resolve-bible-path
 
+;; A search's address gives back the query it was made of, whatever it holds.
+(deftest search-addresses-are-read-back (:suite bible)
+  (flet ((query-of (address)
+           (cdr (assoc "query" (clog::url-decode-params (subseq address (1+ (position #\? address))))
+                       :test #'string=))))
+    (dolist (query '("faith & works" "a=b&query=c" "+b:john +c:3" "100% été" "a?b"))
+      (expect-equal query (query-of (reader::search-url query))))
+    (expect-equal "y" (query-of "/bible-search?subquery=x&query=y"))
+    (expect-equal nil (query-of "/bible-search?subquery=x"))))
+
 ;; A reference from the URL is parsed as a string, not interned: a symbol for
 ;; every distinct path requested would never be freed.  Needs no store.
 (deftest verse-reference-not-interned (:suite bible)

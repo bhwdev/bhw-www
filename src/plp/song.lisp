@@ -13,7 +13,7 @@
            #:section-kind #:section-number #:section-label #:section-slides
            #:section-key #:section-name
            #:section-chords
-           #:parse-song #:parse-sections #:parse-words #:parse-tag
+           #:parse-song #:parse-sections #:parse-words #:parse-tag #:tag-problem
            #:print-song #:print-sections #:print-tag
            #:song-problems
            #:sung-line #:sung-lines
@@ -327,6 +327,17 @@ run of { or of spaces took time in the square of its length.)"
                  (not (find #\Newline name))
                  (not (find #\Newline note)))
         (list (intern (string-upcase category) :keyword) name note)))))
+
+(defun tag-problem (tag)
+  "What keeps TAG, made elsewhere than from a song's text, from being written
+in one, as a sentence, or NIL: there ; ends a tag and { } hold its note, so
+\"Rock; Roll\" would come back as \"Rock\"."
+  (destructuring-bind (category name &optional note) tag
+    (declare (ignore category))
+    (when (or (find-if (lambda (char) (find char ";{}")) name)
+              (find #\; note))
+      (format nil "The tag ~A~@[ {~A}~] cannot be kept: in a song's text ; ends a tag, and { } hold its note, as in liturgy=Christmas {Dec 25}."
+              name note))))
 
 (defun label-line (line)
   "When LINE is a section label, its kind, number (or NIL) and label; else

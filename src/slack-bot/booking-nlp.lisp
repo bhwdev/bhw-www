@@ -27,8 +27,8 @@
    #:booking-incomplete-text #:booking-incomplete-preamble
    #:missing-piece-hint #:slot-label
    ;; days and times, shared with van-booking
-   #:*now* #:today #:use-host-time-zone #:monday-index #:parse-day #:parse-clock #:month-number
-   #:format-time-12h #:format-booking-day #:*month-names*)
+   #:*now* #:today #:use-host-time-zone #:monday-index #:parse-day #:nearest-dates #:parse-clock #:month-number
+   #:weekday-index #:format-time-12h #:format-booking-day #:*month-names*)
   (:documentation
    "Natural-language understanding for van booking requests.
 
@@ -606,7 +606,32 @@ letters, with or without a period."
   (when (and (<= 1 month 12) (<= 1 day (local-time:days-in-month month year)))
     (local-time:encode-timestamp 0 0 0 0 day month year)))
 
-(defun parse-day (phrase)
+(defun nearest-dates (dates-in-year)
+  "The first and last day of the range nearest today, of those DATES-IN-YEAR
+gives for this year, the next and the last: a function of a year, returning
+the range's two days in it, or NIL when it has none.  A range that covers
+today is the nearest.  This is how a date written without its year is given
+one (PARSE-DAY, VAN-BOOKING's tab names): \"January 2\" is a few days off on
+December 30, not a year ago, and \"Dec 28-Jan 3\" is this week on both sides
+of New Year."
+  (let* ((today (today))
+         (this-year (local-time:timestamp-year today))
+         (nearest nil)
+         (least nil))
+    (dolist (year (list this-year (1+ this-year) (1- this-year)))
+      (multiple-value-bind (start end) (funcall dates-in-year year)
+        (when start
+          (let ((distance (cond ((local-time:timestamp< today start)
+                                 (local-time:timestamp-difference start today))
+                                ((local-time:timestamp< end today)
+                                 (local-time:timestamp-difference today end))
+                                (t 0))))
+            (when (or (null least) (< distance least))
+              (setf least distance
+                    nearest (list start end)))))))
+    (values-list nearest)))
+
+(defun parse-day (phrase &key year)
   "The day PHRASE names, as midnight at its start, or NIL.  PHRASE is a :DATE
 span's text or a day of a `/view` range:
   \"today\", \"tonight\", \"tomorrow\", \"the day after tomorrow\", \"yesterday\"
@@ -618,10 +643,11 @@ span's text or a day of a `/view` range:
                                 -> that day of that Monday-to-Sunday week
   \"April 22\", \"Apr. 22nd\", \"the 22nd of April\", \"Wed, April 22\",
   \"April 22 2027\", \"4/22\", \"4/22/27\", \"2027-04-22\"
-                                -> that date, in the current year unless the
-                                   phrase gives one (the sheet only ever
-                                   covers the current year); a weekday
-                                   beside it is not believed over it
+                                -> that date, in YEAR unless the phrase
+                                   gives one, or, with neither, in the year
+                                   that puts it nearest today
+                                   (NEAREST-DATES); a weekday beside it is
+                                   not believed over it
 Possessives, commas, periods, the part of a day (\"tomorrow morning\") and
 \"the\", \"of\", \"coming\" and \"upcoming\" are ignored; any other word
 leaves PHRASE unread."
@@ -633,7 +659,6 @@ leaves PHRASE unread."
                                                            "(?i)['’]s\\b" (or phrase "") "")))))
          (single (and words (null (rest words)) (first words)))
          (today (today))
-         (year (local-time:timestamp-year today))
          (today-index (monday-index today))
          (month (some #'month-number words))
          (day (some #'day-of-month words))
@@ -641,6 +666,12 @@ leaves PHRASE unread."
          (given-year (find-if (lambda (w) (cl-ppcre:scan "^\\d{4}$" w)) words)))
     (flet ((days-from-today (n)
              (local-time:timestamp+ today n :day))
+           (date (year-given month day)
+             (if (or year-given year)
+                 (make-date (or year-given year) month day)
+                 (values (nearest-dates (lambda (year)
+                                          (let ((date (make-date year month day)))
+                                            (values date date)))))))
            (only-words-p (predicate)
              (every (lambda (w)
                       (or (funcall predicate w)
@@ -653,14 +684,14 @@ leaves PHRASE unread."
                   (make-date y m d))
                 (cl-ppcre:register-groups-bind ((#'parse-integer m d) y)
                     ("^(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?$" single)
-                  (make-date (cond ((null y) year)
-                                   ((= (length y) 2) (+ 2000 (parse-integer y)))
-                                   (t (parse-integer y)))
-                             m d))))
+                  (date (cond ((null y) nil)
+                              ((= (length y) 2) (+ 2000 (parse-integer y)))
+                              (t (parse-integer y)))
+                        m d))))
        (and month day
             (only-words-p (lambda (w) (or (month-number w) (day-of-month w) (weekday-index w)
                                           (equal w given-year))))
-            (make-date (if given-year (parse-integer given-year) year) month day))
+            (date (and given-year (parse-integer given-year)) month day))
        (let ((key (format nil "~(~{~a~^ ~}~)" words)))
          (cond ((member key '("today" "tonight") :test #'string=) today)
                ((string= key "tomorrow") (days-from-today 1))

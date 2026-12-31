@@ -126,29 +126,53 @@ ARGUMENTS."
   (let ((name (string-trim " " (cl-ppcre:regex-replace-all "\\s+" (or text "") " "))))
     (string-trim " " (subseq name 0 (min 60 (length name))))))
 
+(defun item-called (name)
+  "The item, not a kind of them, whose name is NAME but for case, accents,
+spacing and punctuation (CATALOGUE:NAME-KEY), or NIL."
+  (let ((key (catalogue:name-key name)))
+    (find-if (lambda (item)
+               (and (not (getf item :kind-p))
+                    (string= key (catalogue:name-key (getf item :name)))))
+             *items*)))
+
+(defun free-id (name)
+  "An id for a new item called NAME that no item has: its slug, with a number
+from 2 when that is taken by one of another name (\"cheese-1-2\" for \"Cheese 1\"
+beside \"Cheese, 1%\"), and \"item\" for the slug of a name without a Latin
+letter or a digit."
+  (let* ((slug (catalogue:slug name))
+         (base (if (string= slug "") "item" slug)))
+    (if (find-item base)
+        (loop for number from 2
+              for id = (format nil "~A-~D" base number)
+              unless (find-item id) return id)
+        base)))
+
 (defun new-item (name section &optional kind)
-  "The item called NAME, in SECTION if it is new, or of the kind of items KIND
-\(\"vanilla\" of Ice cream), made when there is none.  NIL for no name."
+  "The item called NAME (ITEM-CALLED), in SECTION if it is new, or of the kind
+of items KIND (\"vanilla\" of Ice cream), made when there is none.  NIL for no
+name."
   (let ((made nil)
         (name (if kind
                   (let ((which (bounded-name name)))
-                    (if (string= (catalogue:slug which) "")
+                    (if (string= (catalogue:name-key which) "")
                         ""
                         (bounded-name (format nil "~A, ~A" (getf kind :name) which))))
                   (bounded-name name))))
     (changing
-      (let* ((id (catalogue:slug name)) (known (find-item id)))
-        (cond ((string= id "") nil)
+      (let ((known (item-called name)))
+        (cond ((string= (catalogue:name-key name) "") nil)
               (known (setf made known)
                      (when (getf known :hidden)
-                       (change-item id :hidden nil)
-                       (setf made (find-item id))))
+                       (change-item (getf known :id) :hidden nil)
+                       (setf made (find-item (getf known :id)))))
               ((>= (length *items*) *max-items*) nil)
               (t (setf made (catalogue:make-item
                              name (cond (kind (getf kind :section))
                                         ((assoc section catalogue:*sections* :test #'equal)
                                          section)
-                                        (t "other"))))
+                                        (t "other"))
+                             :id (free-id name)))
                  (put-items (list made))))))
     made))
 

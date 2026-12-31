@@ -10,18 +10,18 @@
   (:import-from #:bhw/http #:http-request)
   (:import-from #:bhw/slack-bot/booking-nlp
                 #:parse-booking #:revise-booking #:possible-initials
-                #:booking-request-destination #:booking-request-day
+                #:booking-request-destination #:booking-request-day-datetime
                 #:booking-request-passengers #:booking-request-dep-time
                 #:booking-request-ret-time #:booking-request-vehicle
                 #:booking-request-missing #:booking-request-understood
                 #:booking-incomplete
-                #:*now* #:today #:monday-index #:parse-day #:parse-clock #:month-number
-                #:format-time-12h #:format-booking-day #:*month-names*)
+                #:*now* #:today #:monday-index #:parse-day #:nearest-dates #:parse-clock #:month-number
+                #:weekday-index #:format-time-12h #:format-booking-day #:*month-names*)
   (:local-nicknames (#:acl2 #:bhw/acl2))
   (:export
    ;; struct
    #:trip #:make-trip #:copy-trip #:trip-p
-   #:trip-day #:trip-vehicle #:trip-destination #:trip-departure
+   #:trip-day #:trip-date #:trip-vehicle #:trip-destination #:trip-departure
    #:trip-return-time #:trip-dep-passengers #:trip-ret-passengers
    #:trip-block-start-row #:trip-dep-col #:trip-ret-col #:trip-sheet-name
    ;; public API
@@ -33,7 +33,7 @@
    #:book-natural
    ;; proposals: a booking decided, shown, then written
    #:proposal #:make-proposal #:proposal-p
-   #:proposal-action #:proposal-day #:proposal-trip #:proposal-trips
+   #:proposal-action #:proposal-date #:proposal-day #:proposal-trip #:proposal-trips
    #:proposal-passengers
    #:proposal-request
    #:propose-booking #:propose-natural #:revise-proposal #:commit-booking
@@ -53,7 +53,11 @@
    "
   - parse-schedule — reads the full sheet and extracts its trip structs with
   their sheet row numbers
-  - find-trips — filters by day and/or destination (substring, case-insensitive)
+  - find-trips — filters by date and/or destination (substring, case-insensitive)
+  - dates are DATE-KEYs, integers such as 20260420, wherever trips are looked
+  up, compared or booked: PARSE-SCHEDULE gives each trip its own, the year
+  taken from its tab's range, and a day's name is made from one only to be read
+  (DAY-NAME)
   - sheet-tabs / week-sheets — list the spreadsheet's tabs and the subset whose
   names are week ranges such as \"Aug 31-Sep 6\"; the week list is cached
   briefly and can be pinned by binding *weeks*
@@ -120,7 +124,11 @@ spreadsheet on this code's behalf.")
   "Vehicle priority order for automatic assignment.")
 
 (defstruct trip
+  ;; The day as the sheet labels it ("Monday April 20"), to be shown, and as
+  ;; a DATE-KEY, by which trips are found and ordered: NIL when the label is
+  ;; no date or contradicts itself (LABEL-KEY), and then no day finds the trip.
   day
+  date
   vehicle
   destination
   departure
@@ -168,6 +176,11 @@ spreadsheet on this code's behalf.")
 is that short."
   (trim-cell (safe-nth col row)))
 
+(defparameter *day-label-regex*
+  "^([A-Za-z]+)\\s+([A-Za-z]+)\\s+(\\d{1,2})(?!\\d)"
+  "Regex matching a day as the sheet labels it, by its shape: weekday, month
+and day of the month.")
+
 (defun extract-day-from-header (row)
   "Extract day string from the merged header row (col A has repeated day text).
    Returns e.g. \"Monday March 30\" or NIL.  The label is read by its shape,
@@ -180,7 +193,7 @@ is that short."
   (let ((cell (row-cell row 0)))
     (when (non-blank-p cell)
       (or (cl-ppcre:register-groups-bind (weekday month day)
-              ("^([A-Za-z]+)\\s+([A-Za-z]+)\\s+(\\d{1,2})(?!\\d)" cell)
+              (*day-label-regex* cell)
             (format nil "~a ~a ~a" weekday month day))
           (let ((pos (search "  " cell)))
             (if pos (subseq cell 0 pos) cell))))))
@@ -252,9 +265,76 @@ under the last block of a tab."
   "Everyone written on TRIP, out or back; someone on both legs is listed twice."
   (append (trip-dep-passengers trip) (trip-ret-passengers trip)))
 
+(defun make-date-key (year month day)
+  "The YYYYMMDD integer of YEAR, MONTH and DAY, which orders as the dates do."
+  (+ (* year 10000) (* month 100) day))
+
+(defun date-key (dt)
+  "Return YYYYMMDD integer for the LOCAL-TIME timestamp DT, suitable for ordering."
+  (make-date-key (local-time:timestamp-year dt)
+                 (local-time:timestamp-month dt)
+                 (local-time:timestamp-day dt)))
+
+(defun key-date (key)
+  "The day of KEY, a DATE-KEY, as a LOCAL-TIME timestamp: midnight at its start."
+  (multiple-value-bind (year month-day) (floor key 10000)
+    (multiple-value-bind (month day) (floor month-day 100)
+      (local-time:encode-timestamp 0 0 0 0 day month year))))
+
+(defun day-name (key)
+  "The day of KEY, a DATE-KEY, as the sheet and the bot write it: \"Monday
+April 20\"."
+  (format-booking-day (key-date key)))
+
+(defun parse-week-range (sheet-name)
+  "Parse SHEET-NAME like \"Apr 20-26\" or \"Mar 30-Apr 5 (Holy wk)\".
+Returns (values start-key end-key), DATE-KEYs, or (values nil nil) if the
+name does not match the expected shape (including names whose month word is
+not a month, e.g. \"Week 1-2\").  The name has no year: the week is the one
+nearest today (NEAREST-DATES), and one that ends in an earlier month than it
+starts in, \"Dec 28-Jan 3\", ends in the next year.  A day past the end of
+its month (\"Nov 24-31\") is read as the month's last."
+  (cl-ppcre:register-groups-bind (sm (#'parse-integer sd) em (#'parse-integer ed))
+      ("^([A-Za-z]+)\\s+(\\d+)\\s*-\\s*(?:([A-Za-z]+)\\s+)?(\\d+)" sheet-name)
+    (let* ((start-month (month-number sm))
+           (end-month (if em (month-number em) start-month)))
+      (when (and start-month end-month (plusp sd) (plusp ed))
+        (flet ((date (year month day)
+                 (local-time:encode-timestamp
+                  0 0 0 0 (min day (local-time:days-in-month month year)) month year)))
+          (multiple-value-bind (start end)
+              (nearest-dates (lambda (year)
+                               (values (date year start-month sd)
+                                       (date (if (< end-month start-month) (1+ year) year)
+                                             end-month ed))))
+            (values (date-key start) (date-key end))))))))
+
+(defun label-key (label &optional start-key end-key)
+  "The DATE-KEY of LABEL, a day as the sheet labels it (\"Monday April 20\"),
+or NIL when it is no such day.  START-KEY and END-KEY are the range of its tab
+(PARSE-WEEK-RANGE), which gives the label its year: the range's last for a day
+in the range's last month, else its first.  Without them the year is the one
+that puts it nearest today.
+
+A label whose weekday is not its date's is NIL too.  It was mistyped, or its
+tab is of another year, and it cannot be told which day its block is for:
+booking into it, or reminding by it, could be a day out."
+  (cl-ppcre:register-groups-bind (weekday month) (*day-label-regex* label)
+    (let* ((month (month-number month))
+           (date (and month
+                      (parse-day label
+                                 :year (cond ((null start-key) nil)
+                                             ((= month (mod (floor end-key 100) 100))
+                                              (floor end-key 10000))
+                                             (t (floor start-key 10000)))))))
+      (when (and date
+                 (eql (weekday-index weekday) (monday-index date)))
+        (date-key date)))))
+
 (defun parse-schedule (rows &key sheet-name)
   "Parse spreadsheet ROWS into a list of TRIP structs.
-   SHEET-NAME is stored on each trip for write-back.
+   SHEET-NAME is stored on each trip for write-back, and its range, when it
+   names a week, gives each trip's date its year (LABEL-KEY).
    A block's start row is the sheet row its header (\"Chevy\" in column C) was
    found on, so ROWS must be the whole tab with its empty rows in place,
    which is what READ-SHEET returns.  Blocks are not assumed to sit a fixed
@@ -262,11 +342,17 @@ under the last block of a tab."
    block below it, and a booking placed by counting blocks then landed that
    many rows too high, over the \"Dep./Ret.\" labels."
   (let ((trips '())
-        (current-day nil))
+        (current-day nil)
+        (current-date nil)
+        (week (and sheet-name (multiple-value-list (parse-week-range sheet-name)))))
     (loop for row in rows
           for i from 0
           when (block-header-row-p row)
-            do (setf current-day (or (extract-day-from-header row) current-day))
+            do (let ((day (extract-day-from-header row)))
+                 ;; A header without a label carries the previous block's day.
+                 (when day
+                   (setf current-day day
+                         current-date (apply #'label-key day week))))
                ;; The row after the header is the destination row, unless
                ;; that row is missing and "Dep./Ret." follows directly.
                (let* ((next-row (nth (1+ i) rows))
@@ -298,6 +384,7 @@ under the last block of a tab."
                                   (multiple-value-bind (ret ret-rows ret-open) (passengers ret-col)
                                     (push (make-trip
                                            :day current-day
+                                           :date current-date
                                            :vehicle vehicle
                                            :destination (cell dest-row dep-col)
                                            :departure (cell (unless time-row-empty time-row) dep-col)
@@ -315,28 +402,22 @@ under the last block of a tab."
                                           trips)))))))))
     (nreverse trips)))
 
-(defun find-trips (trips &key day destination)
-  "Return trips matching DAY and/or DESTINATION (case-insensitive substrings).
-   Both filters must match when provided. A blank DESTINATION filter matches no trips,
-   so callers must use NIL (not \"\") to mean \"any destination\".
-   DAY may not stop partway through a number: \"Sunday November 1\" finds
-   \"Sunday November 1\" but not \"Sunday November 15\", two weeks on, whose
-   tab FETCH-ALL-TRIPS reads in the same search.  A plain substring did, and
-   so a booking for the 1st could join, clash with or be written into the
-   15th."
-  (let ((day-scanner (and day (cl-ppcre:create-scanner
-                               (format nil "~a(?!\\d)" (cl-ppcre:quote-meta-chars day))
-                               :case-insensitive-mode t))))
-    (remove-if-not
-     (lambda (tr)
-       (and (or (null day-scanner)
-                (cl-ppcre:scan day-scanner (or (trip-day tr) "")))
-            (or (null destination)
-                (and (non-blank-p destination)
-                     (non-blank-p (trip-destination tr))
-                     (search (string-upcase destination)
-                             (string-upcase (trip-destination tr)))))))
-     trips)))
+(defun find-trips (trips &key (date nil date-p) destination)
+  "Return trips on DATE, a DATE-KEY, and/or to DESTINATION (a case-insensitive
+   substring).  Both filters must match when provided.  A blank DESTINATION
+   filter matches no trips, so callers must use NIL (not \"\") to mean \"any
+   destination\"; a DATE given as NIL matches none either, nor does any DATE
+   match a trip without one."
+  (remove-if-not
+   (lambda (tr)
+     (and (or (not date-p)
+              (and date (eql date (trip-date tr))))
+          (or (null destination)
+              (and (non-blank-p destination)
+                   (non-blank-p (trip-destination tr))
+                   (search (string-upcase destination)
+                           (string-upcase (trip-destination tr)))))))
+   trips))
 
 (defun print-trip (trip &optional (stream t))
   "Pretty-print a trip summary."
@@ -418,63 +499,63 @@ own times cannot be read blocks unconditionally, and windows are half-open."
                                (and trip-start (list trip-start trip-end))
                                start end)))
 
-(defun vehicle-conflicts (trips day vehicle start end &key exclude)
-  "The booked TRIPS that already have VEHICLE out on DAY over a window
+(defun vehicle-conflicts (trips date vehicle start end &key exclude)
+  "The booked TRIPS that already have VEHICLE out on DATE over a window
 overlapping START to END.  EXCLUDE is the slot about to be written, which
 never conflicts with itself."
   (remove-if-not (lambda (tr)
                    (and (eq (trip-vehicle tr) vehicle)
                         (not (eq tr exclude))
                         (trip-blocks-window-p tr start end)))
-                 (find-trips trips :day day)))
+                 (find-trips trips :date date)))
 
-(defun passenger-conflicts (trips day passengers start end &key exclude)
+(defun passenger-conflicts (trips date passengers start end &key exclude)
   "An alist of (PASSENGER . TRIP) naming each of PASSENGERS already written
-onto a booked trip on DAY that overlaps START to END, whatever vehicle that
+onto a booked trip on DATE that overlaps START to END, whatever vehicle that
 trip uses.  EXCLUDE is the trip being booked or joined, which is not a
 conflict with itself.  Someone on two overlapping trips is reported once,
 against the first."
   (let ((candidates (remove-if-not (lambda (tr)
                                      (and (not (eq tr exclude))
                                           (trip-blocks-window-p tr start end)))
-                                   (find-trips trips :day day))))
+                                   (find-trips trips :date date))))
     (loop for p in passengers
           for clash = (find-if (lambda (tr)
                                  (member p (trip-passengers tr) :test #'string-equal))
                                candidates)
           when clash collect (cons p clash))))
 
-(defun format-vehicle-conflicts (vehicle day conflicts)
-  "The report for CONFLICTS, the trips that already have VEHICLE out on DAY."
+(defun format-vehicle-conflicts (vehicle date conflicts)
+  "The report for CONFLICTS, the trips that already have VEHICLE out on DATE."
   (with-output-to-string (s)
     (format s "The ~a is already out on ~a over those times, so nothing was booked:~%"
-            vehicle day)
+            vehicle (day-name date))
     (dolist (tr conflicts) (print-trip tr s))))
 
-(defun format-passenger-conflicts (day conflicts)
+(defun format-passenger-conflicts (date conflicts)
   "The report for CONFLICTS, an alist of (passenger . trip) from
 PASSENGER-CONFLICTS.  Nobody is booked when one person clashes: half a request
 written to a shared sheet is harder to make sense of than a refused one, and
 the reply names who has to be left out."
   (with-output-to-string (s)
     (format s "~{~a~^, ~} ~:[are~;is~] already booked on ~a over those times, so nothing was booked:~%"
-            (mapcar #'car conflicts) (null (rest conflicts)) day)
+            (mapcar #'car conflicts) (null (rest conflicts)) (day-name date))
     (dolist (tr (remove-duplicates (mapcar #'cdr conflicts) :test #'eq :from-end t))
       (print-trip tr s))))
 
-(defun booking-obstacle (trips day vehicle passengers start end &key exclude)
-  "The reason a booking of VEHICLE on DAY for PASSENGERS running START to END
+(defun booking-obstacle (trips date vehicle passengers start end &key exclude)
+  "The reason a booking of VEHICLE on DATE for PASSENGERS running START to END
 cannot go ahead against TRIPS, as a report ready to print, or NIL when nothing
 stands in its way.  EXCLUDE is the slot being written.  A NIL START or END
 means the request carries no readable window, so no overlap can be judged and
 none is claimed."
   (when (and start end)
-    (let ((veh (vehicle-conflicts trips day vehicle start end :exclude exclude)))
+    (let ((veh (vehicle-conflicts trips date vehicle start end :exclude exclude)))
       (if veh
-          (format-vehicle-conflicts vehicle day veh)
-          (let ((pax (passenger-conflicts trips day passengers start end
+          (format-vehicle-conflicts vehicle date veh)
+          (let ((pax (passenger-conflicts trips date passengers start end
                                           :exclude exclude)))
-            (when pax (format-passenger-conflicts day pax)))))))
+            (when pax (format-passenger-conflicts date pax)))))))
 
 (defun refresh-trip (trip)
   "Re-read TRIP's own week sheet and return (values FRESH-TRIP FRESH-TRIPS):
@@ -625,29 +706,29 @@ VERIFY NIL writes against TRIP as given, for a caller that has just read it."
       (t
        (multiple-value-bind (start end) (trip-window current)
          (let ((clashes (when (and start end fresh-trips)
-                          (passenger-conflicts fresh-trips (trip-day current)
+                          (passenger-conflicts fresh-trips (trip-date current)
                                                passengers start end
                                                :exclude current))))
            (cond
-             (clashes (princ (format-passenger-conflicts (trip-day current) clashes))
+             (clashes (princ (format-passenger-conflicts (trip-date current) clashes))
                       nil)
              (t (write-passengers current passengers)))))))))
 
-(defun find-empty-slot (trips day &optional preferred-vehicle start end)
-  "Find an empty vehicle slot for DAY. If PREFERRED-VEHICLE given, try that first.
+(defun find-empty-slot (trips date &optional preferred-vehicle start end)
+  "Find an empty vehicle slot for DATE, a DATE-KEY. If PREFERRED-VEHICLE given, try that first.
    Otherwise try *auto-vehicles* in priority order.
    When START and END (minutes since midnight) are both given, a vehicle
-   already out on DAY over an overlapping window is passed over even though
+   already out on DATE over an overlapping window is passed over even though
    the slot in this block is blank: the sheet can carry more than one block
    for a day, and the van cannot be in two places at once.
    Returns the empty trip struct or NIL."
-  (let ((day-trips (find-trips trips :day day))
+  (let ((day-trips (find-trips trips :date date))
         (try-order (if preferred-vehicle
                        (list preferred-vehicle)
                        *auto-vehicles*)))
     (some (lambda (veh)
             (unless (and start end
-                         (vehicle-conflicts day-trips day veh start end))
+                         (vehicle-conflicts day-trips date veh start end))
               (find-if (lambda (tr)
                          (and (eq (trip-vehicle tr) veh)
                               (not (non-blank-p (trip-destination tr)))
@@ -655,38 +736,39 @@ VERIFY NIL writes against TRIP as given, for a caller that has just read it."
                        day-trips)))
           try-order)))
 
-(defun report-no-slot (trips day vehicle start end)
-  "Say why CREATE-BOOKING found nowhere to write on DAY.  A vehicle that is
+(defun report-no-slot (trips date vehicle start end)
+  "Say why CREATE-BOOKING found nowhere to write on DATE.  A vehicle that is
 merely out over the requested window is a different answer from a day whose
 slots are all taken, and only the first tells the asker that another time
 would work."
   (let ((clashes (when (and start end)
                    (loop for veh in (if vehicle (list vehicle) *auto-vehicles*)
-                         append (vehicle-conflicts trips day veh start end)))))
+                         append (vehicle-conflicts trips date veh start end)))))
     (if clashes
         (progn
           (format t "No vehicle is free on ~a between those times~@[ (tried ~a only)~]. Already out:~%"
-                  day vehicle)
+                  (day-name date) vehicle)
           (dolist (tr clashes) (print-trip tr)))
-        (format t "No available vehicle slots for ~a~@[ (tried ~a only)~].~%" day vehicle))))
+        (format t "No available vehicle slots for ~a~@[ (tried ~a only)~].~%"
+                (day-name date) vehicle))))
 
-(defun choose-slot (trips day passengers dep-time ret-time &key vehicle)
-  "The blank slot on DAY that a new booking of PASSENGERS leaving at DEP-TIME
+(defun choose-slot (trips date passengers dep-time ret-time &key vehicle)
+  "The blank slot on DATE that a new booking of PASSENGERS leaving at DEP-TIME
 and back at RET-TIME would be written to, judged against TRIPS, or NIL,
 having printed why, when there is none.  VEHICLE is as for CREATE-BOOKING,
 which describes the checks."
   (multiple-value-bind (start end) (request-window dep-time ret-time)
-    (let ((slot (find-empty-slot trips day vehicle start end)))
+    (let ((slot (find-empty-slot trips date vehicle start end)))
       (if (null slot)
-          (progn (report-no-slot trips day vehicle start end) nil)
-          (let ((obstacle (booking-obstacle trips day (trip-vehicle slot) passengers
+          (progn (report-no-slot trips date vehicle start end) nil)
+          (let ((obstacle (booking-obstacle trips date (trip-vehicle slot) passengers
                                             start end :exclude slot)))
             (if obstacle
                 (progn (princ obstacle) nil)
                 slot))))))
 
-(defun write-booking (slot day destination dep-time ret-time passengers &key (verify t))
-  "Write a new booking into SLOT, the blank slot CHOOSE-SLOT picked on DAY,
+(defun write-booking (slot date destination dep-time ret-time passengers &key (verify t))
+  "Write a new booking into SLOT, the blank slot CHOOSE-SLOT picked on DATE,
 and return the slot written, or NIL, having printed why, when nothing was.
 Unless VERIFY is NIL, SLOT's sheet is re-read immediately before the first
 write (REFRESH-TRIP) and CHOOSE-SLOT's checks run again against it, so a
@@ -700,15 +782,15 @@ fit, nothing is written at all."
         (cond
           ((null current)
            (format t "The ~a block for ~a is no longer on the ~a sheet, so nothing was booked.~%"
-                   (trip-vehicle slot) day (trip-sheet-name slot))
+                   (trip-vehicle slot) (day-name date) (trip-sheet-name slot))
            (return-from write-booking nil))
           ((booked-trip-p current)
            (format t "The ~a was booked for ~a while this request was being handled, so nothing was written:~%"
-                   (trip-vehicle current) day)
+                   (trip-vehicle current) (day-name date))
            (print-trip current)
            (return-from write-booking nil))
           (fresh-trips
-           (let ((obstacle (booking-obstacle fresh-trips day (trip-vehicle current)
+           (let ((obstacle (booking-obstacle fresh-trips date (trip-vehicle current)
                                              passengers start end :exclude current)))
              (when obstacle
                (princ obstacle)
@@ -717,7 +799,7 @@ fit, nothing is written at all."
   (multiple-value-bind (writes room) (passenger-writes slot passengers)
     (unless room
       (format t "The ~a on ~a has no blank row left for ~{~a~^, ~}, so nothing was booked.~%"
-              (trip-vehicle slot) day passengers)
+              (trip-vehicle slot) (day-name date) passengers)
       (return-from write-booking nil))
     (let ((dep-col (trip-dep-col slot))
           (ret-col (trip-ret-col slot)))
@@ -726,15 +808,15 @@ fit, nothing is written at all."
       (write-cell slot ret-col *time-row-offset* ret-time)
       (write-newcomers slot writes)))
   (format t "Created ~a booking on ~a → ~a (~a - ~a) for ~{~a~^, ~}~%"
-          (trip-vehicle slot) day destination dep-time ret-time passengers)
+          (trip-vehicle slot) (day-name date) destination dep-time ret-time passengers)
   slot)
 
-(defun create-booking (trips day destination dep-time ret-time passengers
+(defun create-booking (trips date destination dep-time ret-time passengers
                        &key vehicle (verify t))
   "Create a new booking in an empty slot. Auto-selects vehicle by priority if not given.
    Returns the trip or NIL when the booking could not be made.
 
-   A vehicle already out on DAY over a window overlapping DEP-TIME to RET-TIME
+   A vehicle already out on DATE over a window overlapping DEP-TIME to RET-TIME
    is passed over when the vehicle is chosen automatically and refused when it
    was named (FIND-EMPTY-SLOT, REPORT-NO-SLOT), and a passenger already on an
    overlapping trip that day is refused outright (PASSENGER-CONFLICTS).  Both
@@ -744,9 +826,9 @@ fit, nothing is written at all."
    Unless VERIFY is NIL, the chosen slot's sheet is re-read immediately before
    the first write and both checks run again against it (WRITE-BOOKING), so a
    booking decided on a stale snapshot cannot write over one made since."
-  (let ((slot (choose-slot trips day passengers dep-time ret-time :vehicle vehicle)))
+  (let ((slot (choose-slot trips date passengers dep-time ret-time :vehicle vehicle)))
     (when slot
-      (write-booking slot day destination dep-time ret-time passengers :verify verify))))
+      (write-booking slot date destination dep-time ret-time passengers :verify verify))))
 
 (defun sheet-trips (sheet-name)
   "The trips on the tab SHEET-NAME, read afresh (READ-SHEET, PARSE-SCHEDULE)."
@@ -786,12 +868,16 @@ Used by BOOK-NATURAL so a request can name them in lowercase."
 (defstruct proposal
   "A booking PROPOSE-BOOKING found room for, not yet written.  ACTION is
 :JOIN, adding PASSENGERS to the booked trip SLOT, or :CREATE, filling the
-blank SLOT with DESTINATION, DEP-TIME, RET-TIME and PASSENGERS, on DAY as the
-request named it.  TRIP is SLOT as it will read once written, to show the
+blank SLOT with DESTINATION, DEP-TIME, RET-TIME and PASSENGERS, on DATE, a
+DATE-KEY (PROPOSAL-DAY is its name).  TRIP is SLOT as it will read once written, to show the
 asker; TRIPS the schedule the booking was decided against.  REQUEST is the
 BOOKING-REQUEST it was read from, when it came from words (PROPOSE-NATURAL),
 for REVISE-PROPOSAL to change."
-  action day slot trip passengers destination dep-time ret-time trips request)
+  action date slot trip passengers destination dep-time ret-time trips request)
+
+(defun proposal-day (proposal)
+  "The day PROPOSAL is for, as the bot writes it: \"Monday April 20\"."
+  (day-name (proposal-date proposal)))
 
 (defun propose-join (trips target passengers)
   "The PROPOSAL adding PASSENGERS to TARGET, a booked trip among TRIPS, or
@@ -808,22 +894,22 @@ check ADD-PASSENGERS makes again before writing)."
           nil)
         (multiple-value-bind (start end) (trip-window target)
           (let ((clashes (when start
-                           (passenger-conflicts trips (trip-day target) passengers
+                           (passenger-conflicts trips (trip-date target) passengers
                                                 start end :exclude target))))
             (if clashes
-                (progn (princ (format-passenger-conflicts (trip-day target) clashes))
+                (progn (princ (format-passenger-conflicts (trip-date target) clashes))
                        nil)
                 (let ((joined (copy-trip target)))
                   (setf (trip-dep-passengers joined) (append (trip-dep-passengers target) new-dep)
                         (trip-ret-passengers joined) (append (trip-ret-passengers target) new-ret))
-                  (make-proposal :action :join :day (trip-day target) :slot target
+                  (make-proposal :action :join :date (trip-date target) :slot target
                                  :trip joined :passengers passengers
                                  :destination (trip-destination target) :trips trips))))))))
 
-(defun propose-create (trips day destination dep-time ret-time passengers &key vehicle)
-  "The PROPOSAL for a new booking on DAY (CREATE-BOOKING's arguments), or
+(defun propose-create (trips date destination dep-time ret-time passengers &key vehicle)
+  "The PROPOSAL for a new booking on DATE (CREATE-BOOKING's arguments), or
 NIL, having printed why, when no slot can take it (CHOOSE-SLOT)."
-  (let ((slot (choose-slot trips day passengers dep-time ret-time :vehicle vehicle)))
+  (let ((slot (choose-slot trips date passengers dep-time ret-time :vehicle vehicle)))
     (when slot
       (let ((filled (copy-trip slot)))
         (setf (trip-destination filled) destination
@@ -831,38 +917,39 @@ NIL, having printed why, when no slot can take it (CHOOSE-SLOT)."
               (trip-return-time filled) ret-time
               (trip-dep-passengers filled) passengers
               (trip-ret-passengers filled) passengers)
-        (make-proposal :action :create :day day :slot slot :trip filled
+        (make-proposal :action :create :date date :slot slot :trip filled
                        :passengers passengers :destination destination
                        :dep-time dep-time :ret-time ret-time :trips trips)))))
 
-(defun propose-booking (day destination passengers &key dep-time ret-time vehicle week trips)
+(defun propose-booking (date destination passengers &key dep-time ret-time vehicle week trips)
   "Decide the booking BOOK would make, with BOOK's arguments, and return it
 as a PROPOSAL without writing anything; COMMIT-BOOKING writes it.  Returns
-NIL, having printed why, when BOOK would write nothing: no sheet covers DAY,
+NIL, having printed why, when BOOK would write nothing: no sheet covers DATE,
 no vehicle is free, a van or a passenger clashes, or everyone named is on
 the trip being joined already.  Signals BOOKING-INCOMPLETE as BOOK does."
   (let* ((all-trips (or trips (fetch-all-trips :week week)))
-         (matches (find-trips all-trips :day day :destination destination)))
+         (matches (find-trips all-trips :date date :destination destination)))
     (cond
       (matches
        (propose-join all-trips (first matches) passengers))
-      ((null (find-trips all-trips :day day))
-       (format t "No schedule sheet covers ~a yet, so nothing can be booked for that day. Ask the van steward to add that week's tab.~%" day)
+      ((null (find-trips all-trips :date date))
+       (format t "No schedule sheet covers ~a yet, so nothing can be booked for that day. Ask the van steward to add that week's tab.~%"
+               (day-name date))
        nil)
       ((and dep-time ret-time)
-       (propose-create all-trips day destination dep-time ret-time passengers
+       (propose-create all-trips date destination dep-time ret-time passengers
                        :vehicle vehicle))
       (t
        (error 'booking-incomplete
               :missing (remove nil (list (unless dep-time :dep-time)
                                          (unless ret-time :ret-time)))
-              :understood (append (list :destination destination :day day
+              :understood (append (list :destination destination :day (day-name date)
                                         :passengers passengers)
                                   (when dep-time (list :dep-time dep-time))
                                   (when ret-time (list :ret-time ret-time))
                                   (when vehicle (list :vehicle vehicle)))
               :preamble (format nil "No existing trip to ~a on ~a to join, so this would be a new booking."
-                                destination day))))))
+                                destination (day-name date)))))))
 
 (defun commit-booking (proposal)
   "Write PROPOSAL to the sheet and return the trip written to, or NIL, having
@@ -874,15 +961,15 @@ minutes, and a booking made meanwhile must not be written over."
     (:join
      (add-passengers (proposal-slot proposal) (proposal-passengers proposal)))
     (:create
-     (write-booking (proposal-slot proposal) (proposal-day proposal)
+     (write-booking (proposal-slot proposal) (proposal-date proposal)
                     (proposal-destination proposal)
                     (proposal-dep-time proposal) (proposal-ret-time proposal)
                     (proposal-passengers proposal)))))
 
-(defun book (day destination passengers &key dep-time ret-time vehicle week trips)
-  "Book PASSENGERS for a trip on DAY to DESTINATION.
+(defun book (date destination passengers &key dep-time ret-time vehicle week trips)
+  "Book PASSENGERS for a trip on DATE, a DATE-KEY, to DESTINATION.
    If an existing trip matches, adds passengers to it (no times needed).
-   If no week sheet covers DAY (the sheet has no blocks for it), says so and
+   If no week sheet covers DATE (the sheet has no blocks for it), says so and
    returns NIL rather than asking for times or reporting full vehicles.
    Otherwise creates a new booking, which requires DEP-TIME and RET-TIME; when
    either is missing, signals BOOKING-INCOMPLETE so the caller can ask for them.
@@ -897,7 +984,7 @@ minutes, and a booking made meanwhile must not be written over."
    returned, as for a day with no free slots.
    This is PROPOSE-BOOKING followed by COMMIT-BOOKING, for a caller with
    nobody to ask whether the booking is the one they meant."
-  (let ((proposal (propose-booking day destination passengers
+  (let ((proposal (propose-booking date destination passengers
                                    :dep-time dep-time :ret-time ret-time
                                    :vehicle vehicle :week week :trips trips)))
     (when proposal
@@ -906,7 +993,7 @@ minutes, and a booking made meanwhile must not be written over."
 (defun propose-request (req trips)
   "PROPOSE-BOOKING for REQ, a BOOKING-REQUEST, against TRIPS; the proposal
 returned keeps REQ."
-  (let ((proposal (propose-booking (booking-request-day req)
+  (let ((proposal (propose-booking (date-key (booking-request-day-datetime req))
                                    (booking-request-destination req)
                                    (booking-request-passengers req)
                                    :dep-time (booking-request-dep-time req)
@@ -992,38 +1079,6 @@ COMMIT-BOOKING."
     (when proposal
       (commit-booking proposal))))
 
-(defun make-date-key (year month day)
-  "The YYYYMMDD integer of YEAR, MONTH and DAY, which orders as the dates do."
-  (+ (* year 10000) (* month 100) day))
-
-(defun date-key (dt)
-  "Return YYYYMMDD integer for the LOCAL-TIME timestamp DT, suitable for ordering."
-  (make-date-key (local-time:timestamp-year dt)
-                 (local-time:timestamp-month dt)
-                 (local-time:timestamp-day dt)))
-
-(defun current-year-date-key (dt)
-  "Like DATE-KEY but always uses today's year. Use this when comparing
-   against ranges from *WEEKS*, which PARSE-WEEK-RANGE anchors to the
-   current year."
-  (make-date-key (local-time:timestamp-year (today))
-                 (local-time:timestamp-month dt)
-                 (local-time:timestamp-day dt)))
-
-(defun parse-week-range (sheet-name)
-  "Parse SHEET-NAME like \"Apr 20-26\" or \"Mar 30-Apr 5 (Holy wk)\".
-Returns (values start-key end-key) as YYYYMMDD integers using the current
-year, or (values nil nil) if the name does not match the expected shape
-\(including names whose month word is not a month, e.g. \"Week 1-2\")."
-  (cl-ppcre:register-groups-bind (sm sd em ed)
-      ("^([A-Za-z]+)\\s+(\\d+)\\s*-\\s*(?:([A-Za-z]+)\\s+)?(\\d+)" sheet-name)
-    (let* ((year (local-time:timestamp-year (today)))
-           (start-month (month-number sm))
-           (end-month (if em (month-number em) start-month)))
-      (when (and start-month end-month)
-        (values (make-date-key year start-month (parse-integer sd))
-                (make-date-key year end-month (parse-integer ed)))))))
-
 (defun discover-week-sheets ()
   "Return the names of the spreadsheet's tabs that parse as a
 week range (see PARSE-WEEK-RANGE), in tab order.  Helper tabs such as
@@ -1048,7 +1103,7 @@ discovered from the spreadsheet (DISCOVER-WEEK-SHEETS) and cached for
 (defun find-week-sheet (target-dt)
   "Return the sheet-name from WEEK-SHEETS whose date range covers TARGET-DT
 \(inclusive), or NIL if none match."
-  (let ((target-key (current-year-date-key target-dt)))
+  (let ((target-key (date-key target-dt)))
     (first (find-week-sheets-in-range target-key target-key))))
 
 (defun vehicle-phrase (vehicle)
@@ -1082,7 +1137,7 @@ that covers it, read afresh, or NIL when no sheet covers it.  The sheet's name
 is the second value."
   (let ((sheet (find-week-sheet date)))
     (when sheet
-      (values (find-trips (sheet-trips sheet) :day (format-booking-day date))
+      (values (find-trips (sheet-trips sheet) :date (date-key date))
               sheet))))
 
 (defun remind-departure (trip)
@@ -1168,9 +1223,10 @@ whatever the order of those after the driver and the case of the initials."
                     (t (remind-return trip)))))))
 
 (defun todays-trips ()
-  "The trips in today's block of the week sheet that covers today, or NIL
-when no sheet covers today.  Reads the sheet afresh on every call."
-  (values (day-trips (today))))
+  "The trips in today's block of the week sheet that covers today, and that
+sheet's name (DAY-TRIPS): both NIL when no sheet covers today, and no trips
+when the sheet has no block for it.  Reads the sheet afresh on every call."
+  (day-trips (today)))
 
 (defun trips-for-passenger-today (initial &optional (trips (todays-trips)))
   "Return the trips of TRIPS, today's by default, with INITIAL among the
@@ -1286,7 +1342,7 @@ more often than as a pair of dates, so it is left alone."
               (values start end)
               (values trimmed trimmed))))))
 
-(defun period-phrase-range (phrase)
+(defun period-phrase-range (phrase &key year)
   "Return (values START END), dates, when PHRASE names a week, weekend or
 month; NIL otherwise.  Weeks run Monday to Sunday like the sheet's tabs.
   \"this week\", \"the week\", \"the whole week\", \"all week\", \"week\"
@@ -1298,8 +1354,10 @@ month; NIL otherwise.  Weeks run Monday to Sunday like the sheet's tabs.
                                         -> that week's Saturday and Sunday
   \"this month\", \"next month\", \"last month\" and the like
                                         -> that month's first to last day
-  \"May\", \"all of May\", \"May 2027\"   -> May 1 to May 31, in the current
-                                           year unless the phrase gives one
+  \"May\", \"all of May\", \"May 2027\"   -> May 1 to May 31, in YEAR unless
+                                           the phrase gives one, or, with
+                                           neither, in the year that puts
+                                           it nearest today
   \"the rest of the week\", \"the rest of the month\", \"the rest of May\"
                                         -> today to the period's last day,
                                            when today falls in it
@@ -1336,9 +1394,12 @@ as expected."
       (multiple-value-bind (start end)
           (cond
             ((and named-month (or (null (rest words)) named-year))
-             (whole-month (local-time:encode-timestamp
-                           0 0 0 0 1 named-month
-                           (or named-year (local-time:timestamp-year today)))))
+             (flet ((month-in (year)
+                      (whole-month
+                       (local-time:encode-timestamp 0 0 0 0 1 named-month year))))
+               (if (or named-year year)
+                   (month-in (or named-year year))
+                   (nearest-dates #'month-in))))
             ((not (and (<= 1 (length words) 2) shift)) nil)
             ((string= noun "month")
              (whole-month (local-time:timestamp+
@@ -1360,25 +1421,53 @@ as expected."
                       start)
                   end))))))
 
-(defun phrase-date-range (phrase)
+(defun phrase-date-range (phrase &key year)
   "Resolve a date PHRASE to (values START END), the first and last day it
 covers.  A week, weekend or month (\"next week\", \"the weekend\", \"this
 month\", \"May\") covers all its days (PERIOD-PHRASE-RANGE); anything else is
 a single day as a booking reads it (PARSE-DAY): \"today\", \"Saturday\",
-\"Apr 20\", \"4/22\", \"in 3 days\".  Returns NIL when PHRASE is neither."
-  (multiple-value-bind (start end) (period-phrase-range phrase)
+\"Apr 20\", \"4/22\", \"in 3 days\".  A month or a date without a year is
+YEAR's, or, without YEAR, the one nearest today.  Returns NIL when PHRASE is
+neither."
+  (multiple-value-bind (start end) (period-phrase-range phrase :year year)
     (if start
         (values start end)
-        (let ((day (parse-day phrase)))
+        (let ((day (parse-day phrase :year year)))
           (when day
             (values day day))))))
 
-(defun trip-date-key (trip)
-  "Return YYYYMMDD key for TRIP's day (\"Monday April 20\"), in the current
-year like the ranges in *WEEKS*, or NIL when it does not read as a day."
-  (let ((day (parse-day (trip-day trip))))
-    (when day
-      (date-key day))))
+(defun range-phrase-dates (range-phrase)
+  "The first and last day of RANGE-PHRASE, a single day or period or two of
+them joined (SPLIT-RANGE-PHRASE, PHRASE-DATE-RANGE), or NIL when it cannot be
+read.  Dates in it without a year are given the one that puts the whole range
+nearest today (NEAREST-DATES), of those in which it runs forwards; an end in
+an earlier month than the start is in the year after it: \"Dec 28 to Jan 3\".
+A range that runs backwards in every year (\"Apr 26 to Apr 20\") is read the
+other way round."
+  (multiple-value-bind (start-phrase end-phrase) (split-range-phrase range-phrase)
+    (labels ((end-from (start year)
+               ;; The days of END-PHRASE, for a range from START, a day of YEAR.
+               (multiple-value-bind (first last) (phrase-date-range end-phrase :year year)
+                 (if (and first
+                          (local-time:timestamp< first start)
+                          (< (local-time:timestamp-month first)
+                             (local-time:timestamp-month start)))
+                     (phrase-date-range end-phrase :year (1+ year))
+                     (values first last))))
+             (range (backwards-p)
+               (nearest-dates
+                (lambda (year)
+                  (multiple-value-bind (s1 e1) (phrase-date-range start-phrase :year year)
+                    (multiple-value-bind (s2 e2) (and s1 (end-from s1 year))
+                      (cond ((null s2) nil)
+                            ((local-time:timestamp<= s1 s2)
+                             (values s1 (local-time:timestamp-maximum e1 e2)))
+                            (backwards-p
+                             (values s2 (local-time:timestamp-maximum e1 e2))))))))))
+      (multiple-value-bind (start end) (range nil)
+        (if start
+            (values start end)
+            (range t))))))
 
 (defun find-week-sheets-in-range (start-key end-key)
   "Return the sheet names from WEEK-SHEETS whose date range overlaps [START-KEY, END-KEY]."
@@ -1401,21 +1490,19 @@ year like the ranges in *WEEKS*, or NIL when it does not read as a day."
     (if day (short-date day) day-str)))
 
 (defun relative-day (key)
-  "\"Today\" or \"Tomorrow\" for KEY, a day's CURRENT-YEAR-DATE-KEY (as
-TRIP-DATE-KEY's are), or NIL for another day."
+  "\"Today\" or \"Tomorrow\" for KEY, a DATE-KEY, or NIL for another day."
   (let ((today (today)))
-    (cond ((eql key (current-year-date-key today)) "Today")
-          ((eql key (current-year-date-key (local-time:timestamp+ today 1 :day)))
-           "Tomorrow"))))
+    (cond ((eql key (date-key today)) "Today")
+          ((eql key (date-key (local-time:timestamp+ today 1 :day))) "Tomorrow"))))
 
-(defun day-label (day-str)
-  "The heading of DAY-STR, a TRIP-DAY, in a schedule list: \"Tue Apr 21\", or
-\"Today · Tue Apr 21\" and \"Tomorrow · Wed Apr 22\"; DAY-STR as it is when
-it does not read as a day."
-  (let ((day (parse-day day-str)))
-    (if day
-        (format nil "~@[~a · ~]~a" (relative-day (date-key day)) (short-date day))
-        day-str)))
+(defun day-label (trip)
+  "The heading of TRIP's day in a schedule list: \"Tue Apr 21\", or \"Today ·
+Tue Apr 21\" and \"Tomorrow · Wed Apr 22\"; the sheet's own label when the
+trip has no date."
+  (let ((date (trip-date trip)))
+    (if date
+        (format nil "~@[~a · ~]~a" (relative-day date) (short-date (key-date date)))
+        (trip-day trip))))
 
 (defun vehicle-priority (vehicle)
   "Return a sort key for VEHICLE based on position in *vehicles* (lower = higher priority)."
@@ -1482,8 +1569,8 @@ time\" for none."
 time it is back -- its return, or its departure when it has none -- has
 passed (SHEET-CLOCK, as the reminders read it).  A trip whose last time
 cannot be read is not taken to be over."
-  (let ((key (trip-date-key trip))
-        (today (current-year-date-key (today))))
+  (let ((key (trip-date trip))
+        (today (date-key (today))))
     (cond ((null key) nil)
           ((/= key today) (< key today))
           (t (let* ((departure (trip-departure trip))
@@ -1517,13 +1604,14 @@ STRIKE is NIL.  Nothing is shortened: a long note wraps.  TRIPS must already
 be ordered by day.  MESSAGE-CHUNKS splits a long list at the blank line
 before a heading."
   (with-output-to-string (out)
-    (let ((previous-day nil)
+    (let ((previous nil)
           (first t))
       (dolist (tr trips)
         (unless first (terpri out))
-        (unless (equal (trip-day tr) previous-day)
-          (format out "*~a*~%" (day-label (trip-day tr)))
-          (setf previous-day (trip-day tr)))
+        (let ((label (day-label tr)))
+          (unless (equal label previous)
+            (format out "*~a*~%" label)
+            (setf previous label)))
         (setf first nil)
         (let ((over (and strike (trip-over-p tr)))
               (destination (trip-destination tr))
@@ -1544,10 +1632,9 @@ before a heading."
 
 (defun schedule-order (a b)
   "True when trip A comes before trip B in a schedule table: by day, then
-departure time, then vehicle priority.  A day that cannot be read sorts
-first."
-  (let ((ka (or (trip-date-key a) 0))
-        (kb (or (trip-date-key b) 0)))
+departure time, then vehicle priority.  A trip without a date sorts first."
+  (let ((ka (or (trip-date a) 0))
+        (kb (or (trip-date b) 0)))
     (cond ((< ka kb) t)
           ((> ka kb) nil)
           (t (let ((da (departure-minutes (trip-departure a)))
@@ -1568,37 +1655,33 @@ first."
    also be written the compact way the sheet's tabs are (\"Sept 19-22\",
    \"Mar 30-Apr 5\").  Defaults to \"today\".  Returns the rendered string and
    also prints it."
-  (multiple-value-bind (start-phrase end-phrase) (split-range-phrase range-phrase)
-    (multiple-value-bind (s1 e1) (phrase-date-range start-phrase)
-      (multiple-value-bind (s2 e2) (phrase-date-range end-phrase)
-        (unless (and s1 s2)
-          (error "Could not parse date range: ~a" range-phrase))
-        (let* ((start-dt (if (<= (current-year-date-key s1) (current-year-date-key s2)) s1 s2))
-               (end-dt (if (>= (current-year-date-key e1) (current-year-date-key e2)) e1 e2))
-               (start-key (current-year-date-key start-dt))
-               (end-key (current-year-date-key end-dt))
-               (one-day (= start-key end-key))
-               (start-label (short-date start-dt))
-               (end-label (short-date end-dt))
-               (sheets (find-week-sheets-in-range start-key end-key)))
-          (flet ((in-range-p (tr)
-                   (let ((k (trip-date-key tr)))
-                     (and k (<= start-key k end-key) (booked-trip-p tr)))))
-            (let* ((trips (sort (remove-if-not #'in-range-p (mapcan #'sheet-trips sheets))
-                                #'schedule-order))
-                   (out (cond ((null sheets)
-                               (format nil "No schedule sheet covers ~a~:[ to ~a~;~*~].~%"
-                                       start-label one-day end-label))
-                              ((and (null trips) one-day)
-                               (let ((relative (relative-day start-key)))
-                                 (format nil "Nothing is booked ~:[on ~a~;~:*~(~a~) (~a)~].~%"
-                                         relative start-label)))
-                              ((null trips)
-                               (format nil "Nothing is booked from ~a to ~a.~%"
-                                       start-label end-label))
-                              (t (format-schedule-list trips)))))
-              (write-string out)
-              out)))))))
+  (multiple-value-bind (start end) (range-phrase-dates range-phrase)
+    (unless start
+      (error "Could not parse date range: ~a" range-phrase))
+    (let* ((start-key (date-key start))
+           (end-key (date-key end))
+           (one-day (= start-key end-key))
+           (start-label (short-date start))
+           (end-label (short-date end))
+           (sheets (find-week-sheets-in-range start-key end-key)))
+      (flet ((in-range-p (tr)
+               (let ((date (trip-date tr)))
+                 (and date (<= start-key date end-key) (booked-trip-p tr)))))
+        (let* ((trips (sort (remove-if-not #'in-range-p (mapcan #'sheet-trips sheets))
+                            #'schedule-order))
+               (out (cond ((null sheets)
+                           (format nil "No schedule sheet covers ~a~:[ to ~a~;~*~].~%"
+                                   start-label one-day end-label))
+                          ((and (null trips) one-day)
+                           (let ((relative (relative-day start-key)))
+                             (format nil "Nothing is booked ~:[on ~a~;~:*~(~a~) (~a)~].~%"
+                                     relative start-label)))
+                          ((null trips)
+                           (format nil "Nothing is booked from ~a to ~a.~%"
+                                   start-label end-label))
+                          (t (format-schedule-list trips)))))
+          (write-string out)
+          out)))))
 
 (defun proposal-day-view (proposal)
   "The trips already booked on PROPOSAL's day, in the schedule it was decided
@@ -1606,7 +1689,7 @@ against, listed as VIEW-SCHEDULE lists them (FORMAT-SCHEDULE-LIST), or NIL
 when none is."
   (let ((booked (remove-if-not #'booked-trip-p
                                (find-trips (proposal-trips proposal)
-                                           :day (proposal-day proposal)))))
+                                           :date (proposal-date proposal)))))
     (when booked
       (format-schedule-list (sort booked #'schedule-order)))))
 
@@ -1633,10 +1716,7 @@ than with VIEW-SCHEDULE's error."
   (and (stringp phrase)
        (plusp (length (string-trim " " phrase)))
        (ignore-errors
-        (multiple-value-bind (start-phrase end-phrase) (split-range-phrase phrase)
-          (and (phrase-date-range start-phrase)
-               (phrase-date-range end-phrase)
-               t)))))
+        (and (range-phrase-dates phrase) t))))
 
 ;;; The spreadsheet, through the Apps Script web app in van-booking.gs
 

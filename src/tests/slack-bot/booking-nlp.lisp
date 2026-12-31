@@ -21,17 +21,14 @@ handle.  Add a line there whenever a user's message is misread."))
 
 ;;; --- Helpers ---
 
-(defun current-year ()
-  (nth-value 5 (decode-universal-time (get-universal-time))))
-
 (defun day-string (phrase)
   "Lowercased sheet-format day (\"saturday september 5\") for a relative
 PHRASE such as \"tomorrow\", computed at check time."
   (string-downcase (bn:format-booking-day (bn:parse-day phrase))))
 
 (defun month-day-string (month-day)
-  "Lowercased sheet-format day for MONTH-DAY (\"April 11\") in the current year."
-  (day-string (format nil "~a ~d" month-day (current-year))))
+  "Lowercased sheet-format day for MONTH-DAY (\"April 11\") nearest today."
+  (day-string month-day))
 
 (defun request-day (req)
   (let ((day (bn:booking-request-day req)))
@@ -238,7 +235,7 @@ PHRASE such as \"tomorrow\", computed at check time."
      :dep-time "9:30 am" :ret-time "11:30 am" :missing (:day))
     ("for pool for MM at 9:30 A.M. to 11:30 A.M."
      :dep-time "9:30 am" :ret-time "11:30 am" :missing (:day))
-    ;; month-day phrases (anchored to the current year)
+    ;; month-day phrases (the nearest day of that name)
     ("for BW for April 11th at 9:30 am to 11:30 am for seminary ordination"
      :destination "seminary ordination" :day-md "April 11" :passengers ("BW")
      :dep-time "9:30 am" :ret-time "11:30 am" :missing nil)
@@ -468,7 +465,7 @@ new parser's terms (no articles in destinations, no default day).")
       (reads-as "2026-04-28" "next week Tuesday")
       (reads-as "2026-05-03" "Sunday next week")
       (reads-as "2026-04-21" "this week Tuesday")
-      ;; month-days, either way round, are this year's even once past
+      ;; month-days, either way round, are the nearest, even once past
       (reads-as "2026-04-11" "April 11th")
       (reads-as "2026-04-11" "Apr. 11")
       (reads-as "2026-04-11" "11th of April")
@@ -478,6 +475,10 @@ new parser's terms (no articles in destinations, no default day).")
       (reads-as "2026-04-22" "4/22/26")
       (reads-as "2026-04-22" "4/22/2026")
       (reads-as "2026-09-08" "2026-09-08")
+      ;; ... so across a year's end, last year's or next year's
+      (reads-as "2025-12-28" "December 28")
+      (reads-as "2025-12-28" "12/28")
+      (reads-as "2026-10-01" "October 1")
       ;; a weekday next to a month-day is not believed over the date
       (reads-as "2026-09-12" "Saturday September 12")
       (reads-as "2026-09-12" "Saturday, September 12")
@@ -490,9 +491,14 @@ new parser's terms (no articles in destinations, no default day).")
       (reads-as nil "February 30")
       (reads-as nil "gibberish nonsense")
       (reads-as nil "")))
-  ;; month-day phrases resolve to the current year even when that date has passed
-  (let ((req (bn:parse-booking "for pool for MM on January 2 at 8 am to 9 am")))
-    (expect (= (current-year) (local-time:timestamp-year (bn:booking-request-day-datetime req)))))
+  ;; a booking's month-day in December is of the January to come
+  (let* ((bn:*now* (local-time:encode-timestamp 0 0 0 12 30 12 2026))
+         (req (bn:parse-booking "for pool for MM on January 2 at 8 am to 9 am")))
+    (expect-equal "Saturday January 2" (bn:booking-request-day req))
+    (expect (= 2027 (local-time:timestamp-year (bn:booking-request-day-datetime req))))
+    ;; YEAR settles it otherwise
+    (expect (= 2025 (local-time:timestamp-year (bn:parse-day "January 2" :year 2025))))
+    (expect (= 2028 (local-time:timestamp-year (bn:parse-day "January 2 2028" :year 2025)))))
   ;; ... and a day-first one resolves at all
   (let ((dt (bn:booking-request-day-datetime
              (bn:parse-booking "MM to the pool on the 22nd of April, 9 am to noon"))))
@@ -859,13 +865,12 @@ new parser's terms (no articles in destinations, no default day).")
 
 (deftest days-read-back-as-written
     (:suite booking-nlp :trials 3000 :evidence (:max-failure-rate 1/1000)
-     :claim "a day of this year, written as the bot writes it, with its year or without, is read back as that day")
+     :claim "a day within half a year, written as the bot writes it, with its year or without, is read back as that day")
   (with-factors ((now (integers 3976214400 4133980800)) ; a moment of 2026 to 2030
-                 (day-of-year (integers 0 364))
+                 (days-off (integers -182 182))
                  (with-year (booleans)))
     (let* ((bn:*now* (local-time:universal-to-timestamp now))
-           (day (local-time:timestamp+ (bn::make-date (local-time:timestamp-year (bn:today)) 1 1)
-                                       day-of-year :day))
+           (day (local-time:timestamp+ (bn:today) days-off :day))
            (text (if with-year
                      (format nil "~A ~D" (bn:format-booking-day day) (local-time:timestamp-year day))
                      (bn:format-booking-day day))))

@@ -61,7 +61,8 @@ looking."))
 (defsuite fuzz)
 (defsuite requests :parent fuzz :documentation "The request guard, CLOG's files, the theme toggle.")
 (defsuite slack :parent fuzz :documentation "The Slack endpoints and the bot's texts.")
-(defsuite bookings :parent fuzz :documentation "Booking requests, the sheet, /view.")
+(defsuite bookings :parent fuzz :fixtures (vb-tests::april-2026)
+  :documentation "Booking requests, the sheet, /view.")
 (defsuite websocket :parent fuzz :documentation "A page's websocket: frames, messages, posts.")
 (defsuite songs :parent fuzz :documentation "Song texts, their slides, tags and chords.")
 (defsuite presenter :parent fuzz :documentation "The presenter's store and rooms.")
@@ -336,7 +337,7 @@ ligatures, joiners, a lone surrogate.")
     (:suite slack :trials 5000 :evidence (:max-failure-rate 1/1500)
      :claim "what the bot quotes holds no < or >, so no control sequence such as <!channel>")
   (with-factors ((text (strings :tokens '("<!channel>" "<@U1>" "<" ">"))))
-    (expect (notany (lambda (c) (find c "<>")) (in-time (bot::escape-control-sequences text))))))
+    (expect (notany (lambda (c) (find c "<>")) (in-time (bot::escape-slack-text text))))))
 
 (defun initials-p (initials)
   "True when INITIALS are none, or two or three capitals."
@@ -388,37 +389,34 @@ ligatures, joiners, a lone surrogate.")
   (generator "a cell of the sheet, often blank" (random-cell)))
 
 (defun random-sheet ()
-  "A sheet of a few blocks, of the week of April 6 this year, with random
-cells and rows put in or taken out by hand."
-  (let ((year (nth-value 5 (decode-universal-time (get-universal-time)))))
-    (apply #'vb-tests::make-test-sheet
-           (loop repeat (1+ (below 3))
-                 collect (let* ((day (if (chance 0.8)
-                                         (let ((label (bn:format-booking-day
-                                                       (bn:parse-day (format nil "April ~D ~D" (+ 6 (below 7)) year)))))
-                                           (format nil "~A           ~A" label label))
-                                         (random-cell)))
-                                (vehicles '(:dgh :lgh :chevy :personal))
-                                (block (vb-tests::make-block
-                                        day
-                                        (loop for v in vehicles when (chance 0.5) append (list v (random-cell)))
-                                        (loop for v in vehicles when (chance 0.5)
-                                              append (list v (list (random-cell) (random-cell))))
-                                        (loop for v in vehicles when (chance 0.5)
-                                              append (list v (list (loop repeat (below 4) collect (random-cell))
-                                                                   (loop repeat (below 4) collect (random-cell))))))))
-                           (loop repeat (below 3)
-                                 do (let ((i (below (length block))))
-                                      (setf block (if (chance 0.5)
-                                                      (append (subseq block 0 i)
-                                                              (list (loop repeat 13 collect (random-cell)))
-                                                              (nthcdr i block))
-                                                      (append (subseq block 0 i) (nthcdr (1+ i) block))))))
-                           block)))))
+  "A sheet of a few blocks, of the week of April 6 2026, with random cells and
+rows put in or taken out by hand."
+  (apply #'vb-tests::make-test-sheet
+         (loop repeat (1+ (below 3))
+               collect (let* ((day (if (chance 0.8)
+                                       (let ((label (bn:format-booking-day
+                                                     (bn:parse-day (format nil "April ~D 2026" (+ 6 (below 7)))))))
+                                         (format nil "~A           ~A" label label))
+                                       (random-cell)))
+                              (vehicles '(:dgh :lgh :chevy :personal))
+                              (block (vb-tests::make-block
+                                      day
+                                      (loop for v in vehicles when (chance 0.5) append (list v (random-cell)))
+                                      (loop for v in vehicles when (chance 0.5)
+                                            append (list v (list (random-cell) (random-cell))))
+                                      (loop for v in vehicles when (chance 0.5)
+                                            append (list v (list (loop repeat (below 4) collect (random-cell))
+                                                                 (loop repeat (below 4) collect (random-cell))))))))
+                         (loop repeat (below 3)
+                               do (let ((i (below (length block))))
+                                    (setf block (if (chance 0.5)
+                                                    (append (subseq block 0 i)
+                                                            (list (loop repeat 13 collect (random-cell)))
+                                                            (nthcdr i block))
+                                                    (append (subseq block 0 i) (nthcdr (1+ i) block))))))
+                         block))))
 
 (defun sheets ()
-  ;; The sheet's dates are this year's, as the code under test reads them
-  ;; against today: a trial replays exactly within the year it ran in.
   (generator "a sheet of a few blocks of the week of April 6, cells and rows changed by hand"
     (random-sheet)))
 
@@ -558,7 +556,7 @@ driver (OLD's first) first still, and NEWCOMERS too if anything was WRITTEN."
                       (in-time
                         (with-mocked-functions ((vb::write-range (apply-writes rows)))
                           (if create
-                              (vb::write-booking trip "Monday April 6" "Pool" "7 pm" "9 pm"
+                              (vb::write-booking trip 20260406 "Pool" "7 pm" "9 pm"
                                                  newcomers :verify nil)
                               (vb::write-passengers trip newcomers))))))
            (after (find :dgh (vb::parse-schedule rows :sheet-name "Apr 6-12")

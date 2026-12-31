@@ -3,7 +3,7 @@
 
 (uiop:define-package #:bhw/tests/slack-bot/bot
   (:use #:common-lisp)
-  (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-signals)
+  (:import-from #:cl-falsify #:defsuite #:deftest #:expect #:expect-equal #:expect-signals)
   (:local-nicknames (#:sb #:bhw/slack-bot/bot)
                     (#:db #:bhw/slack-bot/database)
                     (#:vb #:bhw/slack-bot/van-booking)
@@ -302,9 +302,13 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
 (deftest slack-control-sequences-escaped (:suite bot)
   ;; what a reply quotes back cannot ping a channel or disguise a link
   (expect (string= "&lt;!channel&gt; &lt;https://x.example|y&gt; a &amp; b -&gt; c"
-                   (sb::escape-control-sequences
-                    "<!channel> <https://x.example|y> a &amp; b -> c")))
-  (expect (string= "plain *bold* `code`" (sb::escape-control-sequences "plain *bold* `code`")))
+                   (sb::escape-slack-text "<!channel> <https://x.example|y> a & b -> c")))
+  (expect (string= "plain *bold* `code`" (sb::escape-slack-text "plain *bold* `code`")))
+  ;; and is read back as it was, an entity somebody typed out too
+  (dolist (text '("a & b" "<!channel>" "&amp;" "&amp;lt;" "&lt;b&gt;" "AT&T;" ""))
+    (expect-equal text (sb::unescape-slack-text (sb::escape-slack-text text))))
+  (expect-equal "&lt;" (sb::unescape-slack-text "&amp;lt;"))
+  (expect-equal "&quot; &" (sb::unescape-slack-text "&quot; &"))
   ;; and POST-SLACK-MESSAGE sends the escaped text
   (let ((sent nil))
     (with-mocked-functions ((http-request (lambda (url &key content &allow-other-keys)
@@ -313,6 +317,28 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                                             "{\"ok\":true}")))
       (sb::post-slack-message "C1" "I can't read \"<!here>\" as a day"))
     (expect (string= "I can't read \"&lt;!here&gt;\" as a day" (gethash "text" sent)))))
+
+(deftest slack-text-is-read-plain (:suite bot)
+  ;; The handlers are given what was typed, however Slack wrote it.
+  (let ((sb::*slack-signing-secret* "testsecret")
+        (seen '()))
+    (with-mocked-functions ((sb::cmd-view (lambda (params) (push (gethash "text" params) seen) nil)))
+      ;; a message
+      (bt:join-thread (sb::handle-message-event
+                       (message-event "text" "<@U123> /view this week &amp; next week"
+                                      "channel" "D1" "user" "U7")))
+      ;; a slash command, in a thread of its own
+      (sb::handle-slash-command
+       (signed-env "/slack/commands"
+                   "command=%2Fview&text=this+week+%26amp%3B+next+week&user_id=U1&channel_id=C1"))
+      (loop repeat 200 until (rest seen) do (sleep 0.01)))
+    (expect-equal '("this week & next week" "this week & next week") seen))
+  ;; a mention somebody typed out is text, not a mention
+  (let ((posted '()))
+    (with-mocked-functions ((sb::post-slack-message
+                             (lambda (channel text) (push (cons channel text) posted))))
+      (sb::handle-message-event (message-event "text" "&lt;@U1&gt; /view" "channel" "D1" "user" "U7")))
+    (expect-equal (list (cons "D1" sb::+commands-only-reply+)) posted)))
 
 (deftest request-helpers (:suite bot)
   ;; strip-mention
@@ -920,6 +946,24 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
         (expect (equal '(("U5" . "BW is the driver of the DGH for a trip to SHMS departing at 8:35 am and JC is a passenger."))
                        posted))))))
 
+(deftest scheduler-tick-without-a-block-for-today (:suite bot)
+  ;; Over New Year no tab was found for the day, and nothing said so.
+  (let ((sb::*sent-reminders* (make-hash-table :test #'equal))
+        (sb::*sent-reminders-date* (sb::today-date-key))
+        (tab nil))
+    (with-mocked-functions ((db:all-slack-subscriptions (lambda () '(("U1" . "BW") ("U2" . "CG"))))
+                            (vb:todays-trips (lambda () (values '() tab))))
+      (flet ((logged ()
+               (with-output-to-string (*error-output*)
+                 (sb::scheduler-tick)
+                 (sb::scheduler-tick))))
+        (expect-equal (format nil "slack scheduler: no sheet covers today; no subscriber is reminded~%")
+                      (logged) :description "once a day")
+        (expect-equal "" (logged))
+        (clrhash sb::*sent-reminders*)
+        (setf tab "Dec 28-Jan 3")
+        (expect (search "the sheet \"Dec 28-Jan 3\" has no block for today" (logged)))))))
+
 (deftest scheduler-tick-return-on-another-van (:suite bot)
   ;; The sheet of Wednesday 2026-11-18: BW went out at 8:35 am on CG's LGH
   ;; trip, whose return CG drove at "*12:30 pm" without BW, and came back at
@@ -927,12 +971,12 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
   ;; return (returns went to their driver alone), and CG was not reminded of
   ;; the 12:30 one (the asterisk hid its time).  Only the sheet read and the
   ;; clock are mocked, so the real lookups, time reading and wording run.
-  (let* ((morning (vb:make-trip :day "Wednesday November 18" :vehicle :lgh
+  (let* ((morning (vb:make-trip :day "Wednesday November 18" :date 20261118 :vehicle :lgh
                                 :destination "SHMS" :block-start-row 93
                                 :departure "8:35 am" :return-time "*12:30 pm"
                                 :dep-passengers '("CG" "JC" "BW")
                                 :ret-passengers '("CG" "JC")))
-         (afternoon (vb:make-trip :day "Wednesday November 18" :vehicle :lgh
+         (afternoon (vb:make-trip :day "Wednesday November 18" :date 20261118 :vehicle :lgh
                                   :destination "SHMS" :block-start-row 108
                                   :departure "2:35 pm" :return-time "4:55 pm"
                                   :dep-passengers '("DM")
@@ -1157,7 +1201,11 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
   (expect (not (sb::parse-initial-argument "")))
   (expect (not (sb::parse-initial-argument nil)))
   ;; A sentence still falls back to scanning for an uppercase run.
-  (expect (string= "BW" (sb::parse-initial-argument "my initials are BW"))))
+  (expect (string= "BW" (sb::parse-initial-argument "my initials are BW")))
+  (expect (string= "BW" (sb::parse-initial-argument "BW, that is: BW.")))
+  ;; ... of whole words, and of one that nothing else could be.
+  (dolist (text '("I am DMMX" "OK it is BW" "BW or MM" "DMM2 here"))
+    (expect-equal nil (sb::parse-initial-argument text) :description text)))
 
 (deftest sender-initials-prefers-registration (:suite bot)
   (with-temp-database
@@ -1311,13 +1359,13 @@ literal SIGNATURE).  EXTRA-HEADERS is a plist of additional header values."
                              (dep "11:00 am") (ret "12:00 pm"))
   "A proposal to take VEHICLE to DESTINATION on Thursday April 9, a day the
 DGH is already out to SHMS."
-  (let ((shms (vb:make-trip :day "Thursday April 9" :vehicle :dgh :destination "SHMS"
+  (let ((shms (vb:make-trip :day "Thursday April 9" :date 20260409 :vehicle :dgh :destination "SHMS"
                             :departure "8:35 am" :return-time "10:30 am"
                             :dep-passengers '("MM") :ret-passengers '("MM")))
-        (slot (vb:make-trip :day "Thursday April 9" :vehicle vehicle
+        (slot (vb:make-trip :day "Thursday April 9" :date 20260409 :vehicle vehicle
                             :destination "" :departure "" :return-time "")))
-    (vb:make-proposal :action :create :day "Thursday April 9" :slot slot
-                      :trip (vb:make-trip :day "Thursday April 9" :vehicle vehicle
+    (vb:make-proposal :action :create :date 20260409 :slot slot
+                      :trip (vb:make-trip :day "Thursday April 9" :date 20260409 :vehicle vehicle
                                           :destination destination
                                           :departure dep :return-time ret
                                           :dep-passengers '("BW") :ret-passengers '("BW"))

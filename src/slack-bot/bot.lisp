@@ -268,21 +268,37 @@ SIGNATURE is the X-Slack-Signature header value (v0=hex...)."
 
 ;;; Slack API
 
-(defun escape-control-sequences (text)
-  "TEXT with < and > written as &lt; and &gt;, which Slack shows as < and >.
-Between them Slack reads control sequences -- <!channel>, <!here>, <@U123>,
+(defparameter *slack-entities* '(("&" . "&amp;") ("<" . "&lt;") (">" . "&gt;"))
+  "The three characters Slack writes as entities in a message's text, and
+wants written so in what it is sent
+\(https://docs.slack.dev/messaging/formatting-message-text/).")
+
+(defun escape-slack-text (text)
+  "TEXT, plain text, as Slack is sent it: &, < and > as their entities
+\(*SLACK-ENTITIES*), which Slack shows as the characters.  Between < and >
+Slack reads control sequences -- <!channel>, <!here>, <@U123>,
 <https://example.com|any label> -- and the bot's replies quote what people
 sent it (\"I can't read ... as a day\"), so unescaped, anyone could make the
 bot ping a whole channel or post a link labelled as something else.  The
-bot's own messages use none.  & is left alone: Events API text arrives with
-it already escaped, as &amp;, which Slack shows as &."
+bot's own messages use none.  Only POST-SLACK-MESSAGE calls this, and
+everything the bot says goes through it: inside the bot text is plain
+\(UNESCAPE-SLACK-TEXT), and may well hold a \"<!channel>\" somebody typed."
   (cl-ppcre:regex-replace-all
-   "[<>]" text (lambda (match) (if (string= match "<") "&lt;" "&gt;"))
+   "[&<>]" text (lambda (match) (cdr (assoc match *slack-entities* :test #'string=)))
+   :simple-calls t))
+
+(defun unescape-slack-text (text)
+  "TEXT, as Slack sends it, as plain text: the inverse of ESCAPE-SLACK-TEXT.
+Called once on each text that comes in, so that \"this week &amp; next week\"
+is read as the range it was typed as."
+  (cl-ppcre:regex-replace-all
+   "&(?:amp|lt|gt);" text
+   (lambda (match) (car (rassoc match *slack-entities* :test #'string=)))
    :simple-calls t))
 
 (defun post-slack-message (channel text)
-  "Post TEXT to Slack CHANNEL using the chat.postMessage API, with Slack's
-control sequences escaped (ESCAPE-CONTROL-SEQUENCES).
+  "Post TEXT, plain text with Slack's *bold* and `code` marks, to Slack
+CHANNEL using the chat.postMessage API, escaped (ESCAPE-SLACK-TEXT).
 chat.postMessage returns HTTP 200 even when the call is rejected (e.g.
 not_authed, channel_not_found) — the real status is in the JSON body's
 \"ok\" field. Log rejections to *error-output* so bad credentials don't
@@ -293,7 +309,7 @@ fail silently."
                                 :content (com.inuoe.jzon:stringify
                                           (plist-hash-table
                                            (list "channel" channel
-                                                 "text" (escape-control-sequences text))
+                                                 "text" (escape-slack-text text))
                                            :test #'equal))
                                 :content-type "application/json; charset=utf-8"
                                 :headers `(("Authorization"
@@ -460,9 +476,12 @@ down mid-booking."
         (if (eq (gethash "ok" parsed) t)
             (let* ((user (gethash "user" parsed))
                    (profile (and user (gethash "profile" user))))
-              (values (and profile (gethash "display_name" profile))
-                      (or (and profile (gethash "real_name" profile))
-                          (and user (gethash "real_name" user)))))
+              (flet ((name (object key)
+                       (let ((name (and object (gethash key object))))
+                         (and (stringp name) (unescape-slack-text name)))))
+                (values (name profile "display_name")
+                        (or (name profile "real_name")
+                            (name user "real_name")))))
             (progn
               (format *error-output* "slack-bot: users.info for ~A rejected: ~A~%"
                       user-id (gethash "error" parsed))
@@ -720,7 +739,9 @@ synchronously or ignored."
         (subtype (gethash "subtype" event)))
     (when (or bot-id subtype (null text) (null channel))
       (return-from handle-message-event nil))
-    (let ((clean-text (strip-mention text)))
+    ;; The mention goes first: "<@U1>" is one only as Slack wrote it, not once
+    ;; a "&lt;@U1&gt;" that somebody typed out reads the same.
+    (let ((clean-text (unescape-slack-text (strip-mention text))))
       (when (blank-p clean-text)
         (return-from handle-message-event nil))
       (multiple-value-bind (command args) (parse-slash-text clean-text)
@@ -853,7 +874,9 @@ Verifies the signature, dispatches on event type, returns an appropriate respons
 ;;; Slash Commands
 
 (defun decode-form-body (body-string)
-  "Decode an application/x-www-form-urlencoded BODY-STRING into a hash-table."
+  "Decode an application/x-www-form-urlencoded BODY-STRING into a hash-table.
+Its values are still as Slack sent them: UNESCAPE-SLACK-TEXT reads a text's
+entities."
   (let ((ht (make-hash-table :test #'equal)))
     (dolist (field (cl-ppcre:split "&" body-string))
       (let ((equals (position #\= field)))
@@ -862,8 +885,14 @@ Verifies the signature, dispatches on event type, returns an appropriate respons
     ht))
 
 (defun parse-initial (text)
-  "Extract the first 2-3 uppercase letter initial from TEXT, or NIL."
-  (values (cl-ppcre:scan-to-strings "[A-Z]{2,3}" (or text ""))))
+  "The initials TEXT gives, when exactly one of its words is 2-3 uppercase
+letters, or NIL.  Never part of a word, which would register the DMM of
+\"I am DMMX\", nor the first of two: in \"OK it is BW\" nothing tells which of
+OK and BW is a name."
+  (let ((initials (remove-duplicates
+                   (cl-ppcre:all-matches-as-strings "\\b[A-Z]{2,3}\\b" (or text ""))
+                   :test #'string=)))
+    (and (null (rest initials)) (first initials))))
 
 (defun parse-initial-argument (text)
   "Read TEXT as the initials argument of `/iam` or `/subscribe`, or NIL.
@@ -872,8 +901,8 @@ accepted whatever its case, so `/iam dmm` works from a phone that
 autocorrects capitals away, and rejected outright when it is not 2-3 letters,
 so `/subscribe DMMM` asks again instead of quietly registering the DMM its
 first three letters spell.  Anything longer than one word falls back to
-PARSE-INITIAL's scan for an uppercase run, which is what lets a sentence
-\(\"my initials are BW\") still work.  The result is upcased for the sheet."
+PARSE-INITIAL's search for the one word in capitals, which is what lets a
+sentence (\"my initials are BW\") still work.  The result is upcased for the sheet."
   (let ((trimmed (trim text)))
     (cond
       ((cl-ppcre:scan "^[A-Za-z]{2,3}$" trimmed) (string-upcase trimmed))
@@ -1080,6 +1109,8 @@ posted back asynchronously via chat.postMessage."
                (cmd (gethash "command" params))
                (handler (cdr (assoc cmd *slash-commands* :test #'string=)))
                (reply-to (reply-channel-for params)))
+          (when (gethash "text" params)
+            (setf (gethash "text" params) (unescape-slack-text (gethash "text" params))))
           (cond
             ((null handler)
              (list 200 '(:content-type "text/plain")
@@ -1102,8 +1133,9 @@ posted back asynchronously via chat.postMessage."
   "What today's sweeps have done, cleared when the day changes.  Key: (list
 user-id sheet-row vehicle date-key leg), LEG being :DEPARTURE or :RETURN, for
 a reminder sent, whose value is its SENT-REMINDER; (list :unreadable
-sheet-row vehicle date-key leg) for a leg logged by LOG-UNREADABLE-TIME,
-whose value is T.")
+sheet-row vehicle date-key leg) for a leg logged by LOG-UNREADABLE-TIME, and
+\(list :no-trips date-key) for a day logged by LOG-NO-TRIPS, whose value is
+T.")
 
 (defstruct sent-reminder
   "A reminder DM sent today: the TRIP as it read when it was sent, the
@@ -1147,6 +1179,18 @@ it, and without this line it would pass unseen."
               "slack scheduler: cannot read the ~(~A~) time ~S of the ~A trip at row ~D of ~A; no subscriber on it is reminded~%"
               leg (if (eq leg :departure) (trip-departure trip) (trip-return-time trip))
               (trip-vehicle trip) (trip-block-start-row trip) (trip-sheet-name trip)))))
+
+(defun log-no-trips (sheet)
+  "Log, once a day, that the schedule has no block for today, booked or
+blank, so nobody is reminded of anything: SHEET is the tab that covers today,
+or NIL when none does.  Either is a mistake on the sheet or in reading it, and
+looked from here like a day without trips."
+  (let ((key (list :no-trips (today-date-key))))
+    (unless (gethash key *sent-reminders*)
+      (setf (gethash key *sent-reminders*) t)
+      (format *error-output*
+              "slack scheduler: ~:[no sheet covers today~;~:*the sheet ~S has no block for today~]; no subscriber is reminded~%"
+              sheet))))
 
 (defun leg-leaves (trip leg)
   "The universal time today at which TRIP's LEG, :DEPARTURE or :RETURN,
@@ -1208,17 +1252,21 @@ each leg a subscriber was reminded of, DM them again if its passengers have
 changed since (ALERT-PASSENGER-CHANGE).  Today's trips are read once a sweep,
 for every subscriber; a failed read is logged and tried again on the next
 sweep, and a leg whose time cannot be read is logged once a day
-(LOG-UNREADABLE-TIME)."
+(LOG-UNREADABLE-TIME), as is a day the schedule does not have
+(LOG-NO-TRIPS)."
   (maybe-reset-sent-reminders)
   (let ((subscriptions (all-slack-subscriptions)))
     (when subscriptions
-      (let ((trips (handler-case (todays-trips)
-                     (error (c)
-                       (format *error-output*
-                               "slack scheduler: cannot read today's trips: ~A~%" c)
-                       (return-from scheduler-tick nil))))
-            (now (get-universal-time)))
-        (loop for (user-id . initial) in subscriptions
+      (multiple-value-bind (trips sheet)
+          (handler-case (todays-trips)
+            (error (c)
+              (format *error-output*
+                      "slack scheduler: cannot read today's trips: ~A~%" c)
+              (return-from scheduler-tick nil)))
+        (when (null trips)
+          (log-no-trips sheet))
+        (loop with now = (get-universal-time)
+              for (user-id . initial) in subscriptions
               do (handler-case
                      (progn
                        (dolist (trip (trips-for-passenger-today initial trips))

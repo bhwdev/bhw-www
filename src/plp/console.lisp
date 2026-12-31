@@ -575,9 +575,12 @@ cannot tell which is meant."
                           (draw-tags)
                           (focus tag-input)))))))
              (add-tag ()
-               ;; Give the song the tag the field names.
+               ;; Give the song the tag the field names, if a song's text can
+               ;; hold it: the form is saved through that text.
                (multiple-value-bind (tag several) (read-tag (query-text tag-input) (db:all-tags))
-                 (cond (tag
+                 (cond ((and tag (song:tag-problem tag))
+                        (say "~A" (song:tag-problem tag)))
+                       (tag
                         (unless (member (tag-text tag) tags :key #'tag-text :test #'string=)
                           (setf tags (append tags (list tag))))
                         (setf (value tag-input) "")

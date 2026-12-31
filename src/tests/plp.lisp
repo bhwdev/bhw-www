@@ -639,6 +639,15 @@ Eb Bb Eb
   ;; A run of { took time in the square of its length.
   (expect (promptly (lambda () (song:parse-tag (format nil "a=~A" (make-string 30000 :initial-element #\{)))))))
 
+(deftest tags-a-text-can-hold (:suite plp)
+  ;; The song form is saved through the song's text, which would make another
+  ;; tag of one of these.
+  (dolist (tag '((:tag "Rock; Roll" nil) (:tag "A {b}" nil) (:tag "a}" nil) (:mass "Joy" "a; b")))
+    (expect (stringp (song:tag-problem tag)) (format nil "~S is refused" tag)))
+  (dolist (tag '((:tag "Rock & Roll" nil) (:liturgy "Christmas" "Dec 25") (:a "b" "c {d}")))
+    (expect (null (song:tag-problem tag)) (format nil "~S is taken" tag))
+    (expect-equal tag (song:parse-tag (song:print-tag tag)))))
+
 (deftest tags-by-name (:suite plp)
   (let ((known '((:mass "Communion" nil) (:liturgy "Advent" "Dec") (:tempo "Slow" nil)
                  (:theme "Slow" nil))))

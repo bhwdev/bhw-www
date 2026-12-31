@@ -517,6 +517,26 @@ got."
       (expect-equal 1 (length (pages:matching-items "candles" nil)))
       (expect-equal '("ice-cream-vanilla")
                     (mapcar (lambda (item) (getf item :id)) (pages:matching-items "" ice))))
+    ;; the same name, however it is written, is the same item
+    (dolist (name '("hot dogs" "Hot-Dogs" " HOT  dogs! "))
+      (expect-equal "hot-dogs" (getf (live:new-item name "other") :id) :description name))
+    ;; another name with the same slug is another item
+    (flet ((id (name) (getf (live:new-item name "other") :id)))
+      (expect-equal "cheese-1" (id "Cheese, 1%"))
+      (expect-equal "cheese-1-2" (id "Cheese 1"))
+      (expect-equal "cheese-1" (id "cheese 1 %"))
+      (expect-equal "cheese-1-2" (id "CHEESE, 1"))
+      (expect-equal "milk-2" (id "milk 2%"))
+      ;; accents, and names without a Latin letter
+      (expect-equal "jalapenos" (id "Jalapeños"))
+      (expect-equal "jalapenos" (id "jalapenos"))
+      (expect-equal "item" (id "牛奶"))
+      (expect-equal "item-2" (id "豆腐"))
+      (expect-equal "item" (id " 牛奶 "))
+      (expect-equal nil (live:new-item "%" "other")))
+    ;; an item keeps the id it was stored with
+    (live::put-items (list (catalogue:make-item "Purée" "other" :id "pur-e")))
+    (expect-equal "pur-e" (getf (live:new-item "puree" "other") :id))
     (expect-equal "12" (live:tidy-place " Aisle 12 "))
     (expect-equal nil (live:tidy-place "aisle"))
     (expect-equal 24 (length (live:tidy-place (make-string 90 :initial-element #\a))))))

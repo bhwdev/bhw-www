@@ -153,24 +153,52 @@ between them: \"H<sub>2</sub>O\" is H2O."
              (cl-ppcre:regex-replace-all "</?[a-zA-Z][^<>]*>" html ""))))
 
 (defun text-html (text)
-  "TEXT, several lines, as HTML that shows them as lines, its URLs as links."
-  (cl-ppcre:regex-replace-all
-   "\\r?\\n"
-   (cl-ppcre:regex-replace-all "https?://[^\\s<>]+[^\\s<>.,;:!?)'\"]"
-                               (escape-html text)
-                               "<a href=\"\\&\">\\&</a>")
-   (format nil "<br>~%")))
+  "TEXT, several lines, as HTML that shows them as lines, its URLs as links.
+The URLs are found in TEXT as it is, and each piece is escaped as it is
+written: in escaped text a quote after a URL reads as more of it."
+  (with-output-to-string (out)
+    (flet ((write-lines (text)
+             (write-string (cl-ppcre:regex-replace-all "\\r?\\n" (escape-html text)
+                                                       (format nil "<br>~%"))
+                           out)))
+      (let ((end 0))
+        (cl-ppcre:do-matches (from to "https?://[^\\s<>\"]+[^\\s<>.,;:!?)'\"]" text)
+          (write-lines (subseq text end from))
+          (format out "<a href=\"~A\">~:*~A</a>" (escape-html (subseq text from to)))
+          (setf end to))
+        (write-lines (subseq text end))))))
 
 ;;; URLs
 
+(defun encode-url (url)
+  "URL with each character that a URL may not hold, a space or an é, as the
+%XX of its UTF-8 octets.  The %XX it has already are left; a % that begins
+none is encoded."
+  (cl-ppcre:regex-replace-all
+   "%(?![0-9A-Fa-f]{2})|[^%A-Za-z0-9._~:/?#@!$&'()*+,;=-]" url
+   (lambda (match)
+     (format nil "~{%~2,'0X~}"
+             (coerce (sb-ext:string-to-octets match :external-format :utf-8) 'list)))
+   :simple-calls t))
+
 (defun resolve (url base)
   "URL, which may be relative to the URL BASE, as an absolute one, or NIL when
-it cannot be made one."
+it cannot be made one.  One that is absolute is left as it is; a relative one
+is encoded first (ENCODE-URL), as PURI refuses a space."
   (cond ((null url) nil)
         ((cl-ppcre:scan "^[a-zA-Z][a-zA-Z0-9+.-]*:" url) url)
         ((null base) nil)
-        (t (ignore-errors
-            (puri:render-uri (puri:merge-uris url (puri:parse-uri base)) nil)))))
+        (t
+         ;; PURI decodes each %XX to a character of its own, which makes two
+         ;; letters of an é and a separator of a %26: it is shown a
+         ;; private-use character in place of %, which no encoded URL has.
+         (let ((stand-in (code-char #xE000)))
+           (flet ((hidden (url) (substitute stand-in #\% (encode-url url))))
+             (ignore-errors
+              (substitute #\% stand-in
+                          (puri:render-uri
+                           (puri:merge-uris (hidden url) (puri:parse-uri (hidden base)))
+                           nil))))))))
 
 ;;; Dates
 

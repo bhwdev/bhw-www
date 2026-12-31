@@ -6,14 +6,15 @@
   (:import-from #:alexandria #:ensure-list)
   (:export #:*sections* #:section-name #:section-tolerance
            #:*shops* #:*first-shop* #:shop-name
-           #:slug #:word-weight #:size-of
+           #:slug #:name-key #:word-weight #:size-of
            #:make-item #:printed-items)
   (:documentation
    "What the household's printed grocery sheet had on it, as the items a new
 store starts with; the sections it had them in; and the shops.
 
 An item is a plist:
-  :ID         its name as a slug
+  :ID         its name as a slug, with a number when another item had that
+              already; as it was made, whatever SLUG makes of the name now
   :NAME       \"Milk, 2%\": what the sheet had as variants are items
   :UNIT       what one of it is, \"bag of 5\", or \"\"
   :SECTION    the id of a section
@@ -59,12 +60,40 @@ address on the web that a search follows, and ADDRESS where the shop is.")
 (defun shop-name (id)
   (or (second (assoc id *shops* :test #'equal)) ""))
 
+(defun without-accents (text)
+  "TEXT with its letters' accents left out: \"Jalapenos\" for \"Jalapeños\"."
+  (remove-if (lambda (char) (<= #x300 (char-code char) #x36F))
+             (sb-unicode:normalize-string text :nfd)))
+
+(defun name-key (name)
+  "NAME as names of items compare: its words, numbers and % signs in lowercase
+with a space between them, without accents, so that \"hot dogs\" is \"Hot-Dogs\"
+and \"Cheese, 1%\" is not \"Cheese 1\".  \"\" for a NAME without a letter or a
+digit, which is no name."
+  (let ((text (string-downcase (without-accents name))))
+    (flet ((word-p (char)
+             ;; A letter, a mark on one or a number, of any script.
+             (find (char (symbol-name (sb-unicode:general-category char)) 0) "LMN")))
+      (if (notany #'word-p text)
+          ""
+          (string-trim " " (with-output-to-string (out)
+                             (loop with gap = nil
+                                   for char across text
+                                   do (cond ((word-p char)
+                                             (when gap (write-char #\Space out))
+                                             (setf gap nil)
+                                             (write-char char out))
+                                            (t
+                                             (when (char= char #\%)
+                                               (write-string " %" out))
+                                             (setf gap t))))))))))
+
 (defun slug (name)
-  "NAME in lowercase letters and digits, with a hyphen for whatever is between
-them: \"milk-2\"."
+  "NAME in lowercase letters and digits, without accents, with a hyphen for
+whatever is between them: \"milk-2\"."
   (string-trim "-" (with-output-to-string (out)
                      (loop with gap = nil
-                           for char across (string-downcase name)
+                           for char across (string-downcase (without-accents name))
                            do (cond ((or (char<= #\a char #\z) (char<= #\0 char #\9))
                                      (when gap (write-char #\- out))
                                      (setf gap nil)

@@ -10,9 +10,9 @@
                 #:create-form-element #:create-label #:create-option #:create-p
                 #:create-section #:create-select #:create-table #:create-table-column
                 #:create-table-row #:cursor #:inner-html #:location #:request-path
-                #:request-query-string #:requiredp #:set-on-change #:set-on-click #:set-on-new-window
+                #:request-parameter #:requiredp #:set-on-change #:set-on-click #:set-on-new-window
                 #:set-on-submit #:style #:url #:url-rewrite #:value #:window)
-  (:import-from #:hunchentoot #:url-decode #:url-encode)
+  (:import-from #:hunchentoot #:url-encode)
   (:import-from #:bhw/bible/database #:+bible-book-url-alist+)
   (:import-from #:bhw/site/layout #:escape-html #:with-page-chrome)
   (:local-nicknames (#:bible #:bhw/bible/text))
@@ -261,19 +261,6 @@ font selector, and verse table via CLOG."
 
 ;;; Bible Search
 
-(defun extract-query-param (url param)
-  "Extract the value of PARAM from URL query string. Returns NIL if not found."
-  (let ((query-start (position #\? url)))
-    (when query-start
-      (let* ((query-string (subseq url (1+ query-start)))
-             (decoded (url-decode query-string :utf-8))
-             (parts (cl-ppcre:split (format nil "~A=" param) decoded :limit 2)))
-        (when (= 2 (length parts))
-          ;; Strip any trailing &param=value pairs
-          (let ((val (second parts)))
-            (let ((amp (position #\& val)))
-              (if amp (subseq val 0 amp) val))))))))
-
 (defparameter *query-syntax-help*
   "<h2>1. FIELDS</h2><p>Each sentence of the Bible has the following metadata stored in fields,</p><li>(b) The book.</li><li>(c) The chapter number.</li><li>(v) The verse number.</li><li>(t) The text itself.</li><li>(f) If applicable, the footnote (Haydock) commentary.</li><li>(x) If applicable, the listed cross-references.</li><li>(implicit) All of the above fields.</li><h2>2. OPERATOR</h2><p>The fields are combined with Boolean OPERATOR(s),</p><li>(+) AND,</li><li>(implicit) OR</li><li>(!) NOT</li><p>Lastly, a particular predefined set of operations,</p><li>(*) TRUNCATE</li><p>The asterisk serves as the truncation (or wildcard) operator. Unlike the other operators, it should be appended to the word to be affected. Words match if they begin with the word preceding the * operator.</p><h2>3. FORM</h2><p>A query takes the form of,</p><p>[OPERATOR FIELD : EXPRESSION]</p><p>where EXPRESSION may be affixed with an asterisk character. Mixing of explicit and implicit forms as well as multiple forms are allowed. E.g.</p><li>charity</li><li>charity cymbal</li><li>loved much</li><li>mercy +b:matthew</li><li>broad path destruction narrow</li><li>principalities !c:2</li><li>compare 'exact*' with 'exacteth'</li><li>no greater love lay down</li><li>romans 3 23</li><li>+b:john +c:3 +v:15</li>"
   "The search page's account of the query syntax, as HTML.")
@@ -288,7 +275,7 @@ font selector, and verse table via CLOG."
 (defun on-bible-search-handler (body)
   "Bible search page handler. Builds syntax help, search form with CLOG-native
 submission and url-rewrite for shareable URLs."
-  (let ((url (format nil "~A?~A" (request-path body) (request-query-string body))))
+  (let ((existing-query (request-parameter body "query")))
     (with-page-chrome body
       (lambda (main)
         (create-section main :h1 :content *title*)
@@ -309,8 +296,7 @@ submission and url-rewrite for shareable URLs."
                   main
                   (lambda (query)
                     (url-rewrite (window body) (search-url query))
-                    (render-search-results results-area query))))
-               (existing-query (extract-query-param url "query")))
+                    (render-search-results results-area query)))))
           ;; Created after the form, so that the results come below it.
           (setf results-area (create-div main))
           (wire-font-selector font-sel results-area)
