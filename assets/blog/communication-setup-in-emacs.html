@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- 2026-11-14 Sat 00:31 -->
+<!-- 2026-12-31 Thu 20:51 -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Communication Setup in Emacs</title>
@@ -31,10 +31,10 @@
                                     </div>
                                     <h1 class="title">Communication Setup in Emacs</h1>
                                     <p class="subtitle">Much ink has been spilled on&hellip;how best to spill ink?</p> <br/>
-                                    <p class="updated"><a href="/contact#article-history">Updated:</a> 2026-11-14 Sat 00:18</p>
+                                    <p class="updated"><a href="/contact#article-history">Updated:</a> 2026-12-31 Thu 16:36</p>
 </div>
 <div id="content" class="content">
-<div class="abstract" id="org972c549">
+<div class="abstract" id="org49d8965">
 <p>
 
 </p>
@@ -85,8 +85,8 @@ superiority, no presumption.” &ndash; C.S. Lewis
 <span class="dropcap">D</span> unbar&rsquo;s number(s) may vary
 widely between individuals but what man hasn&rsquo;t been deluged by the onslaught of
 the information age? Here&rsquo;s how I try keep things under control. This article
-details the setup of my communication channels in Emacs on Debian GNU/Linux.
-Workflow configuration specific to myself is relegated to my dotfiles.
+details the setup of my communication channels in Emacs on Guix. Workflow
+configuration specific to myself is relegated to my dotfiles.
 </p>
 </div>
 </div>
@@ -94,8 +94,8 @@ Workflow configuration specific to myself is relegated to my dotfiles.
 <h2 id="ID-20260901T134925.237524"><a href="#table-of-contents">&#8689;</a><span class="section-number-2">2.</span> Instant Messaging - Matrix and Ement</h2>
 <div class="outline-text-2" id="text-2">
 <p>
-<a href="https://matrix.org/docs/matrix-concepts/elements-of-matrix/">Matrix</a> is a protocol for secure, decentralized real time communication in a
-similar fashion as Email. Three options exist:
+<a href="https://matrix.org/docs/matrix-concepts/elements-of-matrix/">Matrix</a> is an open-source protocol for secure, decentralized real time
+communication. As with the email standard, three options exist:
 </p>
 
 <ol class="org-ol">
@@ -324,7 +324,7 @@ room our first user was invited to upon registration. Send the following
 message to the admin room, pasting in the contents of <code>registration.yaml</code>.
 </p>
 
-<pre class="example" id="orga87a5f8">
+<pre class="example" id="orgbc6fc70">
   !admin appservices register
   ```yaml
   id: whatsapp
@@ -392,7 +392,7 @@ Install <a href="https://github.com/alphapapa/ement.el">ement.el</a> and login,
 <pre class="src src-emacs-lisp"><code>  <span class="org-comment-delimiter">;; </span><span class="org-comment">First login; subsequent logins will used a cached session if</span>
   <span class="org-comment-delimiter">;; </span><span class="org-comment">`</span><span class="org-comment"><span class="org-constant">ement-save-sessions</span></span><span class="org-comment">' is TRUE. Also run `</span><span class="org-comment"><span class="org-constant">ement-disconnect</span></span><span class="org-comment">'</span>
   <span class="org-comment-delimiter">;; </span><span class="org-comment">to save login in `</span><span class="org-comment"><span class="org-constant">~/.cache/ement.el</span></span><span class="org-comment">'</span>
-  (<span class="org-function-name">ement-connect</span> <span class="org-builtin">:user-id</span> <span class="org-string">"@ben:matrix.bhw.name"</span>
+  (<span class="org-elisp-unknown-call">ement-connect</span> <span class="org-builtin">:user-id</span> <span class="org-string">"@ben:matrix.bhw.name"</span>
                  <span class="org-builtin">:password</span>  <span class="org-string">"password"</span>
                  <span class="org-builtin">:uri-prefix</span> <span class="org-string">"https://matrix.bhw.name"</span>)
 </code></pre>
@@ -517,11 +517,11 @@ files through Windows.
 </p>
 
 <div class="org-src-container">
-<pre class="src src-emacs-lisp"><code>  (<span class="org-keyword">setf</span> <span class="org-variable-name">browse-url-generic-program</span>  <span class="org-string">"/mnt/c/Windows/System32/cmd.exe"</span>
-        <span class="org-variable-name">browse-url-generic-args</span>     <span class="org-highlight-quoted-quote">'</span>(<span class="org-string">"/c"</span> <span class="org-string">"start"</span>)
-        <span class="org-variable-name">browse-url-browser-function</span> <span class="org-highlight-quoted-quote">#'</span><span class="org-highlight-quoted-symbol">browse-url-generic</span>
+<pre class="src src-emacs-lisp"><code>  (<span class="org-keyword"><span class="org-elisp-macro">setf</span></span> <span class="org-elisp-free-variable">browse-url-generic-program</span>  <span class="org-string">"/mnt/c/Windows/System32/cmd.exe"</span>
+        <span class="org-elisp-free-variable">browse-url-generic-args</span>     <span class="org-highlight-quoted-quote">'</span>(<span class="org-string">"/c"</span> <span class="org-string">"start"</span>)
+        <span class="org-elisp-free-variable">browse-url-browser-function</span> <span class="org-highlight-quoted-quote">#'</span><span class="org-elisp-function">browse-url-generic</span>
         <span class="org-comment-delimiter">;; </span><span class="org-comment">Needed for `</span><span class="org-comment"><span class="org-constant">mu4e-action-view-in-browser</span></span><span class="org-comment">'</span>
-        <span class="org-variable-name">browse-url-filename-alist</span>
+        <span class="org-elisp-free-variable">browse-url-filename-alist</span>
         <span class="org-highlight-quoted-quote">'</span>((<span class="org-string">"^/</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">(</span></span><span class="org-string">ftp@</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">anonymous@</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">)</span></span><span class="org-string">?</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">(</span></span><span class="org-string">[</span><span class="org-string"><span class="org-negation-char">^</span></span><span class="org-string">:/]+</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">)</span></span><span class="org-string">:/*"</span> . <span class="org-string">"ftp://\\2/"</span>)
           (<span class="org-string">"^/</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">(</span></span><span class="org-string">[</span><span class="org-string"><span class="org-negation-char">^</span></span><span class="org-string">:@/]+@</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">)</span></span><span class="org-string">?</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">(</span></span><span class="org-string">[</span><span class="org-string"><span class="org-negation-char">^</span></span><span class="org-string">:/]+</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">)</span></span><span class="org-string">:/*"</span> . <span class="org-string">"ftp://\\1\\2/"</span>)
           <span class="org-comment-delimiter">;; </span><span class="org-comment">For gnus-article-browse-html-article on Windows Subsystem for Linux.</span>
@@ -589,7 +589,7 @@ to assist in taking notes on books, spaced repetition and concept mapping.
                                     Comments? Corrections? <a href="https://bhw.name/contact"> Please do reach out.</a><a href="https://bhw.name/assets/blog/atom.xml"> RSS Feed. </a><a href="https://bhw.name/subscribe"> Mailing List. </a><br/>
                                     Copyright 2021 Ben H. W. <br/>
                                     Blog content is available under <a rel="license" href="http://creativecommons.org/licenses/by-sa/4.0/"> CC-BY-SA 4.0 </a> unless otherwise noted.<br/>
-                                    Created with <a href="https://www.gnu.org/software/emacs/">Emacs</a> 31.1 (<a href="https://orgmode.org">Org</a> mode 10.0-pre) on <a href="https://www.gnu.org">GNU</a>/<a href="https://www.kernel.org/">Linux</a><br/>
+                                    Created with <a href="https://www.gnu.org/software/emacs/">Emacs</a> 32.0.50 (<a href="https://orgmode.org">Org</a> mode 10.0-pre) on <a href="https://www.gnu.org">GNU</a>/<a href="https://www.kernel.org/">Linux</a><br/>
                                 </div>
                               </footer>
 </div>
